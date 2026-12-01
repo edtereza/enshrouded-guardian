@@ -17,16 +17,30 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 fn log(root: &Path, message: &str) {
-    let p = root.join("guardian/updater.log");
-    if let Some(parent) = p.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(p) {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let _ = writeln!(f, "{stamp} {message}");
+    let _ = fs::create_dir_all(root.join("guardian"));
+    let config = fs::read(root.join("enshrouded_server.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let directory = config
+        .as_ref()
+        .and_then(|v| v["logDirectory"].as_str())
+        .unwrap_or("./logs");
+    for (path, create) in [
+        (root.join("guardian/updater.log"), true),
+        (root.join("guardian/guardian.log"), true),
+        (root.join(directory).join("enshrouded_server.log"), false),
+    ] {
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .create(create)
+            .append(true)
+            .open(path)
+        {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let _ = writeln!(f, "[Guardian Updater] {stamp} {message}");
+        }
     }
 }
 fn read_json(path: &Path) -> Option<Value> {
@@ -156,6 +170,7 @@ fn perform(
     dll: &Path,
     current: &mut String,
     manual: bool,
+    startup: bool,
 ) -> Result<(), String> {
     let build = engine::server_build(&host.exe)?;
     let plan = engine::staged(&host.root, current, &build)?;
@@ -168,7 +183,19 @@ fn perform(
     {
         return Err("This release failed before; automatic retry blocked".into());
     }
-    notify_and_wait(host)?;
+    if startup {
+        log(&host.root, &format!("Startup update: applying Guardian {} -> {} without an in-game announcement or countdown.", current, plan.version));
+        let event = json!({"kind":"startup_update","updatedAtUnix":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),"pid":host.process.pid,"fromVersion":current,"toVersion":plan.version,"announcement":false});
+        if let Ok(mut f) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(host.root.join("guardian/events.jsonl"))
+        {
+            let _ = writeln!(f, "{event}");
+        }
+    } else {
+        notify_and_wait(host)?;
+    }
     let fresh = Config::load(&host.root)?;
     if !fresh.enabled || (!manual && !fresh.restart) {
         return Err("Update canceled by current configuration".into());
@@ -411,7 +438,13 @@ fn run() -> Result<(), String> {
         if ((manual && fetch_ok) || (!manual && automatic)) && dir.join("ready.json").is_file() {
             last_apply = Some(Instant::now());
             let previous_pid = host.process.pid;
-            if let Err(e) = perform(&mut host, &dll, &mut current, manual) {
+            if let Err(e) = perform(
+                &mut host,
+                &dll,
+                &mut current,
+                manual,
+                startup_ready && !manual,
+            ) {
                 log(&root, &format!("Update not applied/confirmed: {e}"));
                 // A retained transaction means no further attempts until the next process start.
                 if dir.join("transaction.json").exists() {
@@ -448,6 +481,32 @@ fn startup_health_matches(v: &Value, pid: u32, created: u64, version: &str) -> b
 #[cfg(test)]
 mod startup_tests {
     use super::*;
+    #[test]
+    fn companion_logs_reach_general_and_configured_server_log() {
+        let root = std::env::temp_dir().join(nonce());
+        fs::create_dir_all(root.join("custom-logs")).unwrap();
+        fs::write(
+            root.join("enshrouded_server.json"),
+            br#"{"logDirectory":"./custom-logs"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("custom-logs/enshrouded_server.log"),
+            b"existing\n",
+        )
+        .unwrap();
+        log(&root, "startup update test");
+        for path in [
+            "guardian/updater.log",
+            "guardian/guardian.log",
+            "custom-logs/enshrouded_server.log",
+        ] {
+            assert!(fs::read_to_string(root.join(path))
+                .unwrap()
+                .contains("startup update test"));
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn startup_requires_current_process_version_and_ready_hooks() {
         let good = json!({"pid":123,"serverCreated":456,"version":"3.2.2","status":"ready"});

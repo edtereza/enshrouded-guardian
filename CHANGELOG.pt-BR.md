@@ -2,6 +2,11 @@
 
 *Read this in [English](CHANGELOG.md).*
 
+## 3.2.4 — 2026-12-01
+
+- Aplicar atualização automática no startup sem anúncio no jogo nem contagem regressiva após confirmar hooks prontos. Preservar anúncios posteriores/manuais. Espelhar operações no log geral Guardian e no log nativo configurado; registrar tentativas em events.jsonl.
+- Validação: testes Rust e compilação release aprovados; sem teste no jogo.
+
 ## 3.2.3 — 2026-12-01
 
 - Informar os estados efetivos de Auto update e Auto download imediatamente abaixo de Mode no startup. Remover a linha anterior assíncrona; configuração inválida é informada como indisponível.

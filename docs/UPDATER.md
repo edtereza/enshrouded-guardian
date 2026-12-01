@@ -83,4 +83,6 @@ On Linux this Windows executable is intended to run in the same Wine/Proton pref
 
 Local automated tests cover configuration, release/DLL validation and rollback safeguards. A simulated Windows server confirmed hidden lifecycle and duplicate prevention. Real updates, player announcements and in-game restarts have not been tested.
 
-With automatic download and restart enabled at startup, the companion immediately checks for a newer release, stages it and applies it after the current Guardian reports ready. The initial pass bypasses minimumUptimeSeconds; the announcement countdown, compatibility checks, graceful shutdown and rollback safeguards still apply. Later checks retain the normal uptime/retry delays.
+With automatic download and restart enabled at startup, the companion immediately checks for a newer release, stages it and applies it after the current Guardian reports ready. The initial pass bypasses minimumUptimeSeconds; startup updates skip the in-game announcement and countdown, while compatibility checks, graceful shutdown and rollback safeguards still apply. Later checks retain the normal uptime/retry delays.
+
+Automatic startup application attempts are recorded in guardian/events.jsonl. Companion operations are written to guardian/updater.log, guardian/guardian.log and the existing enshrouded_server.log under the configured logDirectory. Later/manual updates retain the in-game announcement and countdown.

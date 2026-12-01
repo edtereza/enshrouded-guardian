@@ -2,6 +2,11 @@
 
 *Leia em [português](CHANGELOG.pt-BR.md).*
 
+## 3.2.4 — 2026-12-01
+
+- Apply automatic startup updates without an in-game announcement or countdown after hook readiness. Keep announcements for later/manual updates. Mirror companion operations to the Guardian general log and configured native server log; record startup attempts in events.jsonl.
+- Validation: Rust tests and release compilation passed; no in-game test.
+
 ## 3.2.3 — 2026-12-01
 
 - Report effective Auto update and Auto download states immediately below Mode in the server startup log. Remove the earlier asynchronous settings line; invalid configuration is reported as unavailable.
