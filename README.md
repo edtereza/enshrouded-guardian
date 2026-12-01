@@ -135,12 +135,22 @@ Create `guardian.json` beside `enshrouded_server.exe`:
 ```json
 {
   "mode": "enforce",
-  "checkUpdates": true,
   "whitelist": {
     "enabled": false,
     "players": []
   },
-  "admins": []
+  "admins": [],
+  "updates": {
+    "enabled": true,
+    "downloadAutomatically": false,
+    "restartAutomatically": false,
+    "checkIntervalMinutes": 60,
+    "countdownSeconds": 30,
+    "shutdownTimeoutSeconds": 120,
+    "startupTimeoutSeconds": 180,
+    "minimumUptimeSeconds": 300,
+    "requireAnnouncement": true
+  }
 }
 ```
 
@@ -150,7 +160,7 @@ Use complete SteamID64 values **as strings**, for example `"76561199244298543"`.
 | --- | --- |
 | `mode: "enforce"` | Applies character reference and first-join reset rules. |
 | `mode: "observe"` | Logs regular character differences without replacing or resetting them. |
-| `checkUpdates` | Enables the release notification check. Does not download or install updates. |
+| `updates` | Hidden companion updater settings; automatic download and restart default to false. See [Updater](docs/UPDATER.md). |
 | `whitelist.enabled` | When true, only accounts in `whitelist.players` may join, including administrators. Applies in observe mode too. |
 | `whitelist.players` | Allowed SteamID64 strings. With the whitelist disabled, connections are recorded without automatically changing this list. |
 | `admins` | SteamID64 strings whose incoming character replaces the server reference, without a first-join reset or reset kick. This does not grant native game administrator permissions. |
@@ -162,7 +172,9 @@ The updater checks the latest published public release of
 at startup and every 24 hours. Stable version tags publish GitHub-built assets
 to Releases, making newer versions discoverable by this checker.
 Once a newer release is found, Guardian repeats the console notice
-every hour. It never installs the update automatically and logs unavailable checks.
+every hour. This informational check does not install updates and logs unavailable checks.
+
+The Shroudtopia/Kiln build also starts `guardian-updater.exe` beside the server without a window. It exits when the server exits normally. Optional download, graceful restart, health checks and rollback are controlled by `updates`. See [Updater configuration and operation](docs/UPDATER.md).
 
 For an established server, start with `mode: "observe"` and review the recorded
 differences before enabling enforcement. Observe mode still writes server

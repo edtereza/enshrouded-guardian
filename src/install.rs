@@ -26,11 +26,14 @@ unsafe fn orig(a: &AtomicUsize) -> F4 {
 unsafe extern "system" fn gancho_entrada(rcx: usize, rdx: usize, r8: usize, r9: usize) -> usize {
     let r = orig(&ORIG_ENTRADA)(rcx, rdx, r8, r9);
     let status = rcx as *mut u8;
-    if crate::compatibility::patterns_ready() && !status.is_null() && *status == 0 && state::entrada(rdx as *mut u8) {
-        // Use the reader's own invalid-save result, with empty error details.
-        core::ptr::write_unaligned(status.add(4).cast::<u32>(), 0);
-        *status.add(8) = 0;
-        *status = 9;
+    if crate::compatibility::patterns_ready() && !status.is_null() && *status == 0 {
+        if state::entrada(rdx as *mut u8) {
+            core::ptr::write_unaligned(status.add(4).cast::<u32>(), 0);
+            *status.add(8) = 0;
+            *status = 9;
+        } else if crate::compatibility::ready() {
+            state::sincronizar_formato_entrada(rdx as *const u8, status);
+        }
     }
     r
 }
@@ -147,6 +150,7 @@ pub fn instalar() -> bool {
     let Some(exe) = std::env::current_exe().ok() else { return false };
     let Some(dir) = exe.parent() else { return false };
     if !logging::definir_raiz(dir) { return false; }
+    crate::updater::start();
     match state::marcar_offline_na_inicializacao(&logging::dados()) {
         Ok(count) => logging::log(&format!("Startup presence reset: {count} saved players marked offline.")),
         Err(e) => logging::log(&format!("Could not reset saved player presence at startup: {e}")),
@@ -259,6 +263,7 @@ pub fn instalar() -> bool {
             "Reset: global notifications and delayed kick unavailable for this build."
         });
         continuity::sinal_de_vida(VERSAO);
+        crate::updater::healthy(reset_instalado);
         logging::log(&format!("{} {n}", "Active (hooks installed). Player copies loaded:"));
         logging::log(if aplicar {
             "Mode: ENFORCE. A player who joins with a character different from the server copy gets the server copy back."

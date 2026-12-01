@@ -2,6 +2,22 @@
 
 *Leia em [português](CHANGELOG.pt-BR.md).*
 
+## 3.2.1 — 2026-12-01
+
+- Log the companion, automatic download and automatic restart states at server startup, including when the companion is disabled. Automatic actions are reported disabled when the companion is disabled.
+- Validation: release compilation and existing Rust tests passed. No in-game startup test.
+
+## 3.2.0 — 2026-12-01
+
+- Add a hidden Windows companion updater for Shroudtopia/Kiln, tied to server identity and lifecycle, with configurable staging, native chat countdown, graceful restart, verified backups, startup hook health checks and rollback. Automatic download and restart default to false; no force kill.
+- Validate official stable manifests, server build, companion minimum version, SHA-256 and Shroudtopia DLL exports. GitHub packages include the companion and publish the update manifest. Saves, configurations and loaders are preserved.
+- Validation: 36 library and 11 companion Rust tests passed, including safe defaults, release/export validation and refusal to overwrite a running unhealthy server during rollback. Release compilation passed. A simulated Windows server confirmed hidden lifecycle, duplicate prevention and exit without restart. No real update/in-game or Wine/Proton runtime test.
+
+## 3.1.3 — 2026-12-01
+
+- Synchronize the native reader's appearance-only result discriminator after replacing character data, so a new character receives the full server copy instead of wrapping it in a second S2BH header. Preserve references when an outgoing nested-header save is detected; reject joins with a nested-header reference or a failed replacement.
+- Validation: 32 Rust tests passed, including fresh/full format-discriminator changes, error-result preservation and nested-header detection. Native reader/caller disassembly confirms the result payload at +8 is inverted into state+0x14c. Release DLL compiled; no in-game confirmation of this fix.
+
 ## 3.1.2 — 2026-12-01
 
 - Support server build 6b0e847b (SizeOfImage 0x1dfd000). Validate the ECS displacement encoded in the component getter and use its verified world guard 0xe195c8 for character-name reads instead of the previous build's 0xe179c8. Keep legacy 6aeb143e support, pattern discovery and fail-closed guards for unknown/mismatched layouts.

@@ -7,6 +7,9 @@
 mod scan;
 mod access;
 mod updates;
+mod updater;
+#[path="updater/common.rs"]
+mod updater_common;
 mod chat;
 mod compatibility;
 mod continuity;

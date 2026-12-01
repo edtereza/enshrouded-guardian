@@ -188,6 +188,19 @@ pub unsafe extern "system" fn receber_reset(servidor: *mut u8) {
     let Some(&(receber, kick)) = RESET_NATIVO.get() else { return };
     receber(servidor);
     if !crate::compatibility::ready() { return; }
+    if let Some((id,line))=crate::updater::announcement() {
+        let mut sent=true;
+        if let Some(&(_,postar))=CHAT.get() {
+            for i in 0..16 {
+                let record=servidor.add(0x1e0+i*0x148);
+                if ler::<u32>(record,0)!=0 && ler::<u8>(record,0xa)==3 {
+                    let source=Sequencia::nova(ler(record,0),ler(record,0x48),ler(record,4),Instant::now());
+                    sent=global(postar,ler(servidor,0x60),&source,&line);break;
+                }
+            }
+        } else { sent=false; }
+        if sent { crate::updater::acknowledge(&id); }
+    }
     let agora = Instant::now();
     let filas = {
         let mut resets = RESETS.lock().unwrap_or_else(|e| e.into_inner());

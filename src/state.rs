@@ -278,6 +278,23 @@ pub(crate) fn aparencia_inicial(a: &[u8], k: Option<&[u8]>) -> bool {
 #[cfg(test)]
 mod testes {
     #[test]
+    fn replacement_updates_native_reader_format_and_preserves_result_fields() {
+        for (a,original,expected) in [(b"S2BH complete reference".to_vec(),1u8,0u8),
+            ({let mut b=vec![0;38];b[0]=1;b[37]=1;b},0,1)] {
+            let mut state=vec![0u8;0x150];let mut result=[0u8;12];result[4]=77;result[8]=original;
+            unsafe {
+                super::wr(state.as_mut_ptr(),0x18,a.as_ptr());
+                super::wr(state.as_mut_ptr(),0x20,a.len() as u64);
+                super::sincronizar_formato_entrada(state.as_ptr(),result.as_mut_ptr());
+                assert_eq!(result[8],expected);assert_eq!(result[0],0);assert_eq!(result[4],77);
+                result[0]=9;result[8]=original;
+                super::sincronizar_formato_entrada(state.as_ptr(),result.as_mut_ptr());
+                assert_eq!(result[8],original);
+            }
+        }
+    }
+
+    #[test]
     fn startup_clears_stale_presence_without_changing_character_or_save_time() {
         let root = std::env::temp_dir().join(format!("guardian-offline-{}-{}",std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
@@ -418,6 +435,10 @@ pub unsafe fn saida_antes(st: *mut u8) -> Option<u32> {
             logging::log(&format!("{} {handle}", "Server save for an unknown player (no Steam ID yet), session"));
             return forcado.then_some(handle);
         };
+        if crate::save::cabecalho_duplicado(&a) {
+            logging::log(&format!("Player {sid}: outgoing save has a nested character header; server reference preserved, invalid save not persisted."));
+            return forcado.then_some(handle);
+        }
         if !a.is_empty() {
             crate::save::capturar(sid, handle, &a, Some(&k), k_estado, "server");
             let dir = logging::dados().join(sid.to_string());
@@ -455,6 +476,15 @@ pub unsafe fn saida_depois(st: *const u8, handle: u32) {
     if completo == 0 {
         logging::log(&format!("{} {handle}", "WARNING: the server copy was not fully sent back yet, session"));
     }
+}
+
+/// The native reader returns the appearance-only discriminator at result+8.
+/// Replacing A must update it too; otherwise the game wraps a full save as appearance.
+pub unsafe fn sincronizar_formato_entrada(st: *const u8, result: *mut u8) {
+    if st.is_null() || result.is_null() || rd::<u8>(result,0) != 0 { return; }
+    let a=ler_array(st.add(0x18),1);
+    if a.starts_with(b"S2BH") { wr::<u8>(result,8,0); }
+    else if aparencia_inicial(&a,Some(&[])) { wr::<u8>(result,8,1); }
 }
 
 /// After the server has read the client's save. Returns true to reject it.
@@ -505,6 +535,11 @@ pub unsafe fn entrada(st: *mut u8) -> bool {
         let do_disco = ler_do_disco(sid);
         campos.push(("reference", texto(if do_disco.is_some() { "disk" } else { "memory" })));
         let referencia = do_disco.or_else(|| e.copias.get(&sid).cloned());
+        if referencia.as_ref().is_some_and(|c| crate::save::cabecalho_duplicado(&c.a)) {
+            e.rejected.insert(handle);
+            logging::log_entrada(&format!("Player {sid}: entry denied; stored character has a nested S2BH header. Restore a valid history copy before joining; reference left unchanged."));
+            return true;
+        }
         let jogador = format!("{} {sid}", "Player");
         let mut k = ler_k(st);
         crate::save::capturar(sid, handle, &a, k.as_deref(), rd(st, 0x98), "client");
@@ -644,8 +679,11 @@ pub unsafe fn entrada(st: *mut u8) -> bool {
                         logging::log(&format!("{jogador} {} ({dif})", "joined with a MODIFIED character: it was replaced by the server copy. The rejected save is in rejected/"));
                         "replaced"
                     } else {
-                        logging::log(&format!("{jogador} {} ({dif})", "joined with a MODIFIED character, but the replacement did NOT stick: the player kept the modified character"));
-                        "replacement_failed"
+                        logging::log(&format!("{jogador} {} ({dif})", "joined with a MODIFIED character, but the replacement did NOT stick: entry denied and server reference preserved"));
+                        e.rejected.insert(handle);
+                        campos.push(("decision", texto("replacement_failed")));
+                        logging::registrar("join", &campos);
+                        return true;
                     }
                 }
             }

@@ -311,6 +311,11 @@ fn descompactar(a: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// A character payload cannot start with another serialized container.
+pub(crate) fn cabecalho_duplicado(a: &[u8]) -> bool {
+    descompactar(a).is_ok_and(|body| body.starts_with(b"S2BH"))
+}
+
 pub fn analisar(a: &[u8], k: Option<&[u8]>, estado: u8) -> Value {
     let mut relatorio = json!({
         "parser": "Save Editor: character.mjs, knowledge.mjs, checkModel and treecheck",
@@ -463,6 +468,16 @@ pub fn capturar(sid: u64, handle: u32, a: &[u8], k: Option<&[u8]>, estado: u8, o
 
 #[cfg(test)]
 mod testes {
+    #[test]
+    fn rejects_nested_character_container_without_rejecting_appearance_or_plain_payload() {
+        let header=b"S2BH\x02\0\0\0\x09\0\x06\0\0\0";
+        let mut good=header.to_vec();good.extend_from_slice(&[1;80]);
+        assert!(!super::cabecalho_duplicado(&good));
+        let mut nested=header.to_vec();nested.extend_from_slice(&good);
+        assert!(super::cabecalho_duplicado(&nested));
+        assert!(!super::cabecalho_duplicado(&[1;38]));
+    }
+
     use super::*;
 
     #[test]

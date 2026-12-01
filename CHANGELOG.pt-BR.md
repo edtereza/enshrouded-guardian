@@ -2,6 +2,22 @@
 
 *Read this in [English](CHANGELOG.md).*
 
+## 3.2.1 — 2026-12-01
+
+- Registrar no startup do servidor os estados do companion, download automático e reinício automático, inclusive quando o companion está desativado. Ações automáticas são informadas como desativadas com o companion desativado.
+- Validação: compilação release e testes Rust existentes aprovados. Sem teste de startup dentro do jogo.
+
+## 3.2.0 — 2026-12-01
+
+- Adicionar atualizador Windows separado e oculto para Shroudtopia/Kiln, vinculado à identidade e ao ciclo de vida do servidor, com download configurável, anúncio nativo, parada normal, backup verificado, confirmação dos hooks e rollback. Download e reinício automáticos desativados por padrão; sem encerramento forçado.
+- Validar manifesto estável oficial, build do servidor, versão mínima do companion, SHA-256 e exports Shroudtopia. Pacotes GitHub incluem atualizador e publicam manifesto. Saves, configurações e loaders preservados.
+- Validação: 36 testes Rust da biblioteca e 11 do atualizador aprovados, incluindo padrões seguros, releases/exports e bloqueio de rollback com servidor ainda em execução. Compilação release aprovada. Processo Windows simulado confirmou execução oculta, bloqueio de duplicatas e saída sem reinício. Sem atualização real/teste no jogo ou execução em Wine/Proton.
+
+## 3.1.3 — 2026-12-01
+
+- Sincronizar o discriminador de aparência no resultado do leitor nativo após substituir o personagem, para que um personagem novo receba a cópia completa sem duplicar o cabeçalho S2BH. Preservar a referência diante de save de saída com cabeçalho duplicado; recusar entrada com referência duplicada ou falha de substituição.
+- Validação: 32 testes Rust aprovados, incluindo troca do discriminador inicial/completo, preservação de resultados de erro e detecção de cabeçalhos duplicados. Disassembly do leitor e chamador confirma a inversão do resultado +8 em state+0x14c. DLL release compilada; sem confirmação desta correção dentro do jogo.
+
 ## 3.1.2 — 2026-12-01
 
 - Suportar o build 6b0e847b (SizeOfImage 0x1dfd000). Validar o deslocamento ECS codificado no leitor de componentes e usar a flag verificada 0xe195c8 na leitura do nome, substituindo 0xe179c8 do build anterior. Preservar suporte ao build 6aeb143e, descoberta por patterns e bloqueio de layouts desconhecidos ou divergentes.

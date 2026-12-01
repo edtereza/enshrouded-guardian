@@ -38,3 +38,11 @@ Loader provenance and hashes: licenses/shroudtopia-README.md.
 
 Project: https://github.com/edtereza/enshrouded-guardian
 Original Guardian creator: Nicolas Ferreira.
+
+GUARDIAN UPDATER
+Keep guardian-updater.exe beside enshrouded_server.exe. Guardian starts this
+hidden companion at startup; it exits after normal server shutdown. Automatic
+download and restart are OFF by default in guardian.json updates settings.
+Only Guardian DLL updates are supported; saves/configs/loaders are preserved.
+Graceful shutdown is required; no force kill. Shared/missing consoles and
+Windows Job Objects may prevent restart. See docs/UPDATER.md in the repository.
