@@ -2,6 +2,17 @@
 
 *Leia em [português](CHANGELOG.pt-BR.md).*
 
+## 3.2.3 — 2026-12-01
+
+- Report effective Auto update and Auto download states immediately below Mode in the server startup log. Remove the earlier asynchronous settings line; invalid configuration is reported as unavailable.
+- Validation: existing 36 library and 12 companion Rust tests passed; release compiled. No in-game test.
+
+## 3.2.2 — 2026-12-01
+
+- Rename the companion executable to enshrouded_updater-guardian.exe in startup, GitHub packages and documentation.
+- Apply a newer staged release after startup when automatic download and restart are enabled, without waiting for minimumUptimeSeconds on the initial pass. Wait for matching process/version hook readiness; preserve countdown, graceful shutdown and rollback safeguards. Later attempts retain normal timing.
+- Validation: 36 library and 12 companion Rust tests passed; startup readiness rejects stale process/version and unready hooks. Release compiled. No in-game test.
+
 ## 3.2.1 — 2026-12-01
 
 - Log the companion, automatic download and automatic restart states at server startup, including when the companion is disabled. Automatic actions are reported disabled when the companion is disabled.

@@ -270,6 +270,7 @@ pub fn instalar() -> bool {
         } else {
             "Mode: OBSERVE. Differences are only logged; nothing is ever replaced."
         });
+        crate::updater::log_startup_settings();
     }
     true
 }

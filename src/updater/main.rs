@@ -343,6 +343,8 @@ fn run() -> Result<(), String> {
         }
         return Ok(());
     }
+    // Only the initial startup pass bypasses the normal uptime delay.
+    let mut startup_pending = host.config.download && host.config.restart;
     let mut last_status = None;
     let mut last_apply = None;
     let mut last_check = None;
@@ -392,8 +394,17 @@ fn run() -> Result<(), String> {
                 log(&root, &format!("Update check/staging failed: {e}"));
             }
         }
+        let startup_ready = startup_pending
+            && read_json(&dir.join("health.json")).is_some_and(|v| {
+                startup_health_matches(&v, host.process.pid, process_created, &current)
+            });
+        if startup_ready {
+            startup_pending = false;
+            log(&root, "Startup complete; applying any staged newer release without the minimum uptime delay.");
+        }
         let automatic = host.config.restart
-            && began.elapsed() >= Duration::from_secs(host.config.minimum_uptime_seconds)
+            && (startup_ready
+                || began.elapsed() >= Duration::from_secs(host.config.minimum_uptime_seconds))
             && last_apply.is_none_or(|t: Instant| {
                 t.elapsed() >= Duration::from_secs(host.config.interval_minutes * 60)
             });
@@ -427,6 +438,27 @@ fn run() -> Result<(), String> {
         &json!({"pid":host.process.pid,"updaterPid":std::process::id(),"status":"stopped"}),
     );
     Ok(())
+}
+fn startup_health_matches(v: &Value, pid: u32, created: u64, version: &str) -> bool {
+    v["pid"] == pid
+        && v["serverCreated"] == created
+        && v["version"] == version
+        && v["status"] == "ready"
+}
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    #[test]
+    fn startup_requires_current_process_version_and_ready_hooks() {
+        let good = json!({"pid":123,"serverCreated":456,"version":"3.2.2","status":"ready"});
+        assert!(startup_health_matches(&good, 123, 456, "3.2.2"));
+        assert!(!startup_health_matches(&good, 124, 456, "3.2.2"));
+        assert!(!startup_health_matches(&good, 123, 457, "3.2.2"));
+        assert!(!startup_health_matches(&good, 123, 456, "3.2.1"));
+        let mut pending = good;
+        pending["status"] = json!("starting");
+        assert!(!startup_health_matches(&pending, 123, 456, "3.2.2"));
+    }
 }
 fn main() {
     if let Err(e) = run() {

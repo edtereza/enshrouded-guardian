@@ -1,6 +1,6 @@
 [package]
 name = "enshrouded-server-guardian"
-version = "3.2.1"
+version = "3.2.3"
 edition = "2021"
 
 [lib]
@@ -8,7 +8,7 @@ name = "dbghelp"
 crate-type = ["cdylib"]
 
 [[bin]]
-name = "guardian-updater"
+name = "enshrouded_updater-guardian"
 path = "src/updater/main.rs"
 
 [features]

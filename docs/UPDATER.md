@@ -1,6 +1,6 @@
 # Guardian Updater
 
-Guardian 3.2.0 adds a Windows x64 companion for Shroudtopia/Kiln. Install guardian-updater.exe beside enshrouded_server.exe, with Guardian at mods/guardian.dll. Guardian launches it without a window at startup. No runtime script is needed.
+Guardian 3.2.0 adds a Windows x64 companion for Shroudtopia/Kiln. Install enshrouded_updater-guardian.exe beside enshrouded_server.exe, with Guardian at mods/guardian.dll. Guardian launches it without a window at startup. No runtime script is needed.
 
 The companion tracks a process handle, PID, creation time and executable path. It exits after normal server shutdown without restarting the server. A per-server mutex prevents duplicates. During an update it remains alive, launches the server and monitors the new process. Initially the companion is a child of the server; after an update the new server is its child.
 
@@ -39,7 +39,7 @@ Keep this configuration beside enshrouded_server.exe in guardian.json:
 | countdownSeconds | Announcement countdown, 5–3600 seconds. |
 | shutdownTimeoutSeconds | Graceful shutdown deadline, 10–600 seconds. |
 | startupTimeoutSeconds | Guardian hook health deadline, 10–900 seconds. |
-| minimumUptimeSeconds | Delay before automatic application, 0–86400 seconds. |
+| minimumUptimeSeconds | Delay before later automatic applications, 0–86400 seconds. The initial startup pass bypasses this delay after Guardian confirms its hooks are ready. |
 | requireAnnouncement | Cancels application if the native chat announcement cannot be acknowledged. |
 
 Automatic download and restart default to false. Enable both for automatic deployment. The companion reloads settings; invalid settings cancel processing and are logged. The existing informational release checker remains independent.
@@ -49,9 +49,9 @@ Automatic download and restart default to false. Enable both for automatic deplo
 With the server and companion running, execute from the server directory:
 
 ```powershell
-.\guardian-updater.exe --request check
-.\guardian-updater.exe --request update
-.\guardian-updater.exe --request apply
+.\enshrouded_updater-guardian.exe --request check
+.\enshrouded_updater-guardian.exe --request update
+.\enshrouded_updater-guardian.exe --request apply
 ```
 
 check checks without downloading. update requests download and application even when the automatic switches are false. apply requests application of an already staged release. These commands submit a request: consult guardian/updater.log for the result. enabled must be true. Requests target the current PID and creation time.
@@ -82,3 +82,5 @@ The executable uses the Windows GUI subsystem and opens no visible window. Grace
 On Linux this Windows executable is intended to run in the same Wine/Proton prefix as the Windows server. There is no native Linux companion. Wine/Proton and panel integration have not been validated.
 
 Local automated tests cover configuration, release/DLL validation and rollback safeguards. A simulated Windows server confirmed hidden lifecycle and duplicate prevention. Real updates, player announcements and in-game restarts have not been tested.
+
+With automatic download and restart enabled at startup, the companion immediately checks for a newer release, stages it and applies it after the current Guardian reports ready. The initial pass bypasses minimumUptimeSeconds; the announcement countdown, compatibility checks, graceful shutdown and rollback safeguards still apply. Later checks retain the normal uptime/retry delays.

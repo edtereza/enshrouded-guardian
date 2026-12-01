@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$DllPath = 'target/x86_64-pc-windows-msvc/release/dbghelp.dll',
-    [string]$UpdaterPath = 'target/x86_64-pc-windows-msvc/release/guardian-updater.exe',
+    [string]$UpdaterPath = 'target/x86_64-pc-windows-msvc/release/enshrouded_updater-guardian.exe',
     [string]$CrtDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -39,14 +39,14 @@ foreach ($name in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
     if (!(Test-Path -LiteralPath (Join-Path $CrtDirectory $name))) { throw "Missing x64 CRT: $name" }
 }
 $crtFiles = @(Get-ChildItem -LiteralPath $CrtDirectory -Filter '*.dll' -File)
-$deliverables = @('guardian.dll', 'guardian-updater.exe', 'guardian-update.json')
+$deliverables = @('guardian.dll', 'enshrouded_updater-guardian.exe', 'guardian-update.json')
 foreach ($package in @('standard', 'full')) {
 # Unique staging avoids deleting any user-selected directory.
 $stage = Join-Path $root ("target/package-stage-" + [guid]::NewGuid().ToString('N'))
 $output = Join-Path $root 'target/distribution'
 New-Item -ItemType Directory -Force -Path "$stage/mods", "$stage/licenses", $output | Out-Null
 Copy-Item -LiteralPath $dll -Destination "$stage/mods/guardian.dll"
-Copy-Item -LiteralPath $updater -Destination "$stage/guardian-updater.exe"
+Copy-Item -LiteralPath $updater -Destination "$stage/enshrouded_updater-guardian.exe"
 foreach ($name in $loaderHashes.Keys) { Copy-Item "dependencies/shroudtopia/$name" $stage }
 Copy-Item templates/guardian.example.json "$stage/guardian.json"
 Copy-Item templates/shroudtopia.example.json "$stage/shroudtopia.json"
@@ -55,7 +55,7 @@ Copy-Item LICENSE "$stage/licenses/Guardian-LICENSE.txt"
 Copy-Item dependencies/shroudtopia/LICENSE.txt "$stage/licenses/Shroudtopia-LICENSE.txt"
 Copy-Item dependencies/shroudtopia/README.md "$stage/licenses/shroudtopia-README.md"
 $allowedFiles = @(
-    'mods/guardian.dll', 'guardian-updater.exe', 'shroudtopia.dll', 'winmm.dll',
+    'mods/guardian.dll', 'enshrouded_updater-guardian.exe', 'shroudtopia.dll', 'winmm.dll',
     'guardian.json', 'shroudtopia.json', 'GUARDIAN-INSTALL.txt',
     'licenses/Guardian-LICENSE.txt', 'licenses/Shroudtopia-LICENSE.txt',
     'licenses/shroudtopia-README.md'
@@ -88,7 +88,7 @@ $zipName = if ($package -eq 'full') { "guardian-$version-full.zip" } else { "gua
 $zip = Join-Path $output $zipName
 Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
 Copy-Item -LiteralPath $dll -Destination "$output/guardian.dll" -Force
-Copy-Item -LiteralPath $updater -Destination "$output/guardian-updater.exe" -Force
+Copy-Item -LiteralPath $updater -Destination "$output/enshrouded_updater-guardian.exe" -Force
 [ordered]@{ protocol = 1; version = $version; loader = 'shroudtopia'; dll = 'guardian.dll'; minimumUpdaterVersion = '3.2.0'; serverBuilds = @('6aeb143e', '6b0e847b'); sha256 = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant() } |
     ConvertTo-Json -Depth 4 | Set-Content "$output/guardian-update.json" -Encoding utf8NoBOM
 Add-Type -AssemblyName System.IO.Compression.FileSystem

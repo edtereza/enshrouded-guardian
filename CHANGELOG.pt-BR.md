@@ -2,6 +2,17 @@
 
 *Read this in [English](CHANGELOG.md).*
 
+## 3.2.3 — 2026-12-01
+
+- Informar os estados efetivos de Auto update e Auto download imediatamente abaixo de Mode no startup. Remover a linha anterior assíncrona; configuração inválida é informada como indisponível.
+- Validação: 36 testes Rust existentes da biblioteca e 12 do atualizador aprovados; release compilada. Sem teste no jogo.
+
+## 3.2.2 — 2026-12-01
+
+- Renomear o executável companion para enshrouded_updater-guardian.exe na inicialização, nos pacotes GitHub e na documentação.
+- Aplicar nova versão após a inicialização com download e reinício automáticos ativos, sem aguardar minimumUptimeSeconds na primeira passagem. Aguardar hooks prontos do processo e versão atuais; preservar anúncio, parada normal e rollback. Tentativas posteriores mantêm os prazos normais.
+- Validação: 36 testes Rust da biblioteca e 12 do atualizador aprovados; prontidão rejeita processo/versão antigos e hooks indisponíveis. Release compilada. Sem teste no jogo.
+
 ## 3.2.1 — 2026-12-01
 
 - Registrar no startup do servidor os estados do companion, download automático e reinício automático, inclusive quando o companion está desativado. Ações automáticas são informadas como desativadas com o companion desativado.

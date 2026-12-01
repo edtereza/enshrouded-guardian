@@ -9,6 +9,19 @@ use std::{
     sync::{Mutex, Once},
     time::{Duration, Instant},
 };
+/// Report settings synchronously after Mode so the startup order is deterministic.
+pub fn log_startup_settings() {
+    match Config::load(&logging::raiz()) {
+        Ok(config) => {
+            let status = |enabled| if enabled { "ENABLED" } else { "DISABLED" };
+            let enabled = config.enabled && cfg!(feature = "shroudtopia");
+            logging::log(&format!("Auto update: {}. Auto download: {}.",
+                status(enabled && config.download && config.restart),
+                status(enabled && config.download)));
+        }
+        Err(error) => logging::log(&format!("Auto update: UNAVAILABLE. Auto download: UNAVAILABLE. Invalid updater configuration: {error}")),
+    }
+}
 #[cfg(feature = "shroudtopia")]
 pub fn start() {
     static START: Once = Once::new();
@@ -33,19 +46,12 @@ fn launch() -> Result<(), String> {
     };
     let root = logging::raiz();
     let config = Config::load(&root)?;
-    let status = |enabled| if enabled { "ENABLED" } else { "DISABLED" };
-    logging::log(&format!(
-        "Updater startup: companion {}; automatic download {}; automatic restart {}.",
-        status(config.enabled),
-        status(config.enabled && config.download),
-        status(config.enabled && config.restart),
-    ));
     if !config.enabled {
         return Ok(());
     }
-    let exe = root.join("guardian-updater.exe");
+    let exe = root.join("enshrouded_updater-guardian.exe");
     if !exe.is_file() {
-        return Err("guardian-updater.exe is missing beside the server executable".into());
+        return Err("enshrouded_updater-guardian.exe is missing beside the server executable".into());
     }
     let mut module = std::ptr::null_mut();
     let mut path = vec![0u16; 32768];

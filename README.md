@@ -174,7 +174,7 @@ to Releases, making newer versions discoverable by this checker.
 Once a newer release is found, Guardian repeats the console notice
 every hour. This informational check does not install updates and logs unavailable checks.
 
-The Shroudtopia/Kiln build also starts `guardian-updater.exe` beside the server without a window. It exits when the server exits normally. Optional download, graceful restart, health checks and rollback are controlled by `updates`. See [Updater configuration and operation](docs/UPDATER.md).
+The Shroudtopia/Kiln build also starts `enshrouded_updater-guardian.exe` beside the server without a window. It exits when the server exits normally. Optional download, graceful restart, health checks and rollback are controlled by `updates`. See [Updater configuration and operation](docs/UPDATER.md).
 
 For an established server, start with `mode: "observe"` and review the recorded
 differences before enabling enforcement. Observe mode still writes server
