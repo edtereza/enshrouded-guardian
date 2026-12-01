@@ -25,11 +25,12 @@ static uint8_t* named_singleton(uint8_t* world, const char* name) {
 }
 
 extern "C" bool guardian_character_name(uint8_t* server, uint32_t handle, uint64_t account,
-    uintptr_t component_fn, char* output, size_t capacity) {
-    if (!server || !component_fn || !output || capacity < 257) return false;
+    uintptr_t component_fn, char* output, size_t capacity, size_t world_guard) {
+    if (!server || !component_fn || !output || capacity < 257 ||
+        (world_guard != 0xE179C8 && world_guard != 0xE195C8)) return false;
     __try {
         auto world = *reinterpret_cast<uint8_t**>(server + 0x1D0);
-        if (!world || world[0] != 2 || world[0xE179C8] != 0) return false;
+        if (!world || world[0] != 2 || world[world_guard] != 0) return false;
         auto infos = named_singleton(world, "BasicPlayerInfos");
         auto strings = named_singleton(world, "CustomPlayerStringsSystem");
         if (!infos || !strings) return false;

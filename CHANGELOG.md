@@ -2,6 +2,11 @@
 
 *Leia em [português](CHANGELOG.pt-BR.md).*
 
+## 3.1.2 — 2026-12-01
+
+- Support server build 6b0e847b (SizeOfImage 0x1dfd000). Validate the ECS displacement encoded in the component getter and use its verified world guard 0xe195c8 for character-name reads instead of the previous build's 0xe179c8. Keep legacy 6aeb143e support, pattern discovery and fail-closed guards for unknown/mismatched layouts.
+- Validation: 30 Rust tests, 5 Node tests, the offline scanner/profile check against the synchronized 6b0e847b executable and the Shroudtopia DLL metadata check passed. Inspected static witnesses for connection, singleton, chat and kick layouts; documented evidence in docs/COMPATIBILITY-6b0e847b.md. No in-game test.
+
 ## 3.1.1 — 2026-11-24
 
 - At startup, mark persisted character copies offline by changing stale meta.json final=0 to final=1 before hooks are installed. Preserve character bytes, knowledge, save timestamps and unrelated metadata. Periodic saves from connected players restore their online status normally; log metadata failures.

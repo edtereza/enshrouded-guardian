@@ -96,7 +96,7 @@ pub fn iniciar_nome(funcao: usize) { COMPONENTE_NOME.store(funcao, Ordering::Rel
 #[cfg(feature = "shroudtopia")]
 unsafe extern "C" {
     fn guardian_character_name(server: *mut u8, handle: u32, account: u64,
-        component_fn: usize, output: *mut u8, capacity: usize) -> bool;
+        component_fn: usize, output: *mut u8, capacity: usize, world_guard: usize) -> bool;
 }
 
 unsafe fn nome_personagem(servidor: *mut u8, s: &Sequencia) -> Option<String> {
@@ -105,7 +105,7 @@ unsafe fn nome_personagem(servidor: *mut u8, s: &Sequencia) -> Option<String> {
     {
         let mut bytes = [0u8; 257];
         if !guardian_character_name(servidor, s.handle, s.conta,
-            COMPONENTE_NOME.load(Ordering::Acquire), bytes.as_mut_ptr(), bytes.len()) { return None; }
+            COMPONENTE_NOME.load(Ordering::Acquire), bytes.as_mut_ptr(), bytes.len(), crate::compatibility::world_guard()) { return None; }
         let fim = bytes.iter().position(|&b| b == 0)?;
         let nome = std::str::from_utf8(&bytes[..fim]).ok()?.trim();
         if nome.is_empty() || nome.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) { return None; }
@@ -253,49 +253,54 @@ mod testes {
         unsafe fn escrever<T>(base: *mut u8, offset: usize, value: T) {
             base.add(offset).cast::<T>().write_unaligned(value);
         }
-        let mut world = vec![0u8; 0xE179C9];
-        let mut servidor = vec![0u8; 0x1E0];
-        let mut infos = vec![0u8; 1023 * 0xA0];
-        let mut entradas = vec![0u8; 2 * 0xE8];
-        let mut sistema = vec![0u8; 0x200];
-        let mut entrada = [0u8; 0x28];
-        let nome = b"Nome do personagem";
-        let id = nome.iter().fold(14695981039346656037u64, |hash, byte|
-            (hash ^ u64::from(*byte)).wrapping_mul(1099511628211));
-        let hash = |nome: &[u8]| nome.iter().fold(2166136261u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(16777619));
-        let bits = 1u64;
-        let values = entrada.as_mut_ptr();
-        let mut output = [0u8; 257];
-        unsafe {
-            world[0] = 2;
-            escrever(servidor.as_mut_ptr(), 0x1D0, world.as_mut_ptr());
-            escrever(world.as_mut_ptr(), 8, &id as *const u64);
-            escrever(world.as_mut_ptr(), 0x7462D0, entradas.as_mut_ptr());
-            escrever(world.as_mut_ptr(), 0x7462D8, 2u64);
-            escrever(entradas.as_mut_ptr(), 0xA0, hash(b"BasicPlayerInfos"));
-            escrever(entradas.as_mut_ptr(), 0xA8, infos.as_mut_ptr());
-            escrever(entradas.as_mut_ptr(), 0xE8 + 0xA0, hash(b"CustomPlayerStringsSystem"));
-            escrever(entradas.as_mut_ptr(), 0xE8 + 0xA8, sistema.as_mut_ptr());
-            escrever(infos.as_mut_ptr(), 0, 1u32);
-            escrever(infos.as_mut_ptr(), 4, 64u32);
-            escrever(infos.as_mut_ptr(), 8, 123u64);
-            escrever(sistema.as_mut_ptr(), 0x198, &bits as *const u64);
-            escrever(sistema.as_mut_ptr(), 0x1A0, 1u64);
-            escrever(sistema.as_mut_ptr(), 0x1B8, &id as *const u64);
-            escrever(sistema.as_mut_ptr(), 0x1D0, &values as *const *mut u8);
-            escrever(entrada.as_mut_ptr(), 0x10, id);
-            escrever(entrada.as_mut_ptr(), 0x18, nome.as_ptr());
-            escrever(entrada.as_mut_ptr(), 0x20, nome.len() as u64);
-            let obter = |handle, account, output: &mut [u8; 257]| guardian_character_name(
-                servidor.as_mut_ptr(), handle, account, componente_fake as *const () as usize, output.as_mut_ptr(), output.len());
-            // The helper reads through guarded engine structures, not the Steam name.
-            let mut obter = obter;
-            assert!(obter(64, 123, &mut output));
-            assert_eq!(&output[..nome.len()], nome);
-            assert!(!obter(65, 123, &mut output));
-            assert!(!obter(64, 999, &mut output));
-            escrever(entrada.as_mut_ptr(), 0x10, id ^ 1);
-            assert!(!obter(64, 123, &mut output));
+        for guard in [0xe179c8usize, 0xe195c8] {
+            let mut world = vec![0u8; guard+1];
+            let mut servidor = vec![0u8; 0x1E0];
+            let mut infos = vec![0u8; 1023 * 0xA0];
+            let mut entradas = vec![0u8; 2 * 0xE8];
+            let mut sistema = vec![0u8; 0x200];
+            let mut entrada = [0u8; 0x28];
+            let nome = b"Nome do personagem";
+            let id = nome.iter().fold(14695981039346656037u64, |hash, byte|
+                (hash ^ u64::from(*byte)).wrapping_mul(1099511628211));
+            let hash = |nome: &[u8]| nome.iter().fold(2166136261u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(16777619));
+            let bits = 1u64;
+            let values = entrada.as_mut_ptr();
+            let mut output = [0u8; 257];
+            unsafe {
+                world[0] = 2;
+                escrever(servidor.as_mut_ptr(), 0x1D0, world.as_mut_ptr());
+                escrever(world.as_mut_ptr(), 8, &id as *const u64);
+                escrever(world.as_mut_ptr(), 0x7462D0, entradas.as_mut_ptr());
+                escrever(world.as_mut_ptr(), 0x7462D8, 2u64);
+                escrever(entradas.as_mut_ptr(), 0xA0, hash(b"BasicPlayerInfos"));
+                escrever(entradas.as_mut_ptr(), 0xA8, infos.as_mut_ptr());
+                escrever(entradas.as_mut_ptr(), 0xE8 + 0xA0, hash(b"CustomPlayerStringsSystem"));
+                escrever(entradas.as_mut_ptr(), 0xE8 + 0xA8, sistema.as_mut_ptr());
+                escrever(infos.as_mut_ptr(), 0, 1u32);
+                escrever(infos.as_mut_ptr(), 4, 64u32);
+                escrever(infos.as_mut_ptr(), 8, 123u64);
+                escrever(sistema.as_mut_ptr(), 0x198, &bits as *const u64);
+                escrever(sistema.as_mut_ptr(), 0x1A0, 1u64);
+                escrever(sistema.as_mut_ptr(), 0x1B8, &id as *const u64);
+                escrever(sistema.as_mut_ptr(), 0x1D0, &values as *const *mut u8);
+                escrever(entrada.as_mut_ptr(), 0x10, id);
+                escrever(entrada.as_mut_ptr(), 0x18, nome.as_ptr());
+                escrever(entrada.as_mut_ptr(), 0x20, nome.len() as u64);
+                let obter = |handle, account, output: &mut [u8; 257]| guardian_character_name(
+                    servidor.as_mut_ptr(), handle, account, componente_fake as *const () as usize, output.as_mut_ptr(), output.len(), guard);
+                // The helper reads through guarded engine structures, not the Steam name.
+                let mut obter = obter;
+                assert!(obter(64, 123, &mut output));
+                assert_eq!(&output[..nome.len()], nome);
+                assert!(!obter(65, 123, &mut output));
+                assert!(!obter(64, 999, &mut output));
+                world[guard] = 1;
+                assert!(!obter(64, 123, &mut output));
+                world[guard] = 0;
+                escrever(entrada.as_mut_ptr(), 0x10, id ^ 1);
+                assert!(!obter(64, 123, &mut output));
+            }
         }
     }
     #[test]

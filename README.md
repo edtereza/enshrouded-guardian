@@ -322,7 +322,7 @@ The helper preserves a complete backup outside the active `guardian/` directory.
 
 ## Compatibility and validation
 
-Guardian locates core hooks by byte patterns. Optional chat, name-reading, and kick functionality is enabled only on the verified server build currently identified by PE timestamp `6aeb143e`. A future game update may require new patterns or layout checks; inspect the startup log after updating.
+Guardian locates core hooks by byte patterns. Optional chat, name-reading, and kick functionality is enabled only on the verified server profiles: PE timestamp `6b0e847b` (image `0x1dfd000`, ECS `0xe195c0`) and legacy `6aeb143e` (image `0x1dde000`, ECS `0xe179c0`). The component getter must encode the expected ECS displacement. A future game update may require new patterns or layout checks; inspect the startup log after updating.
 
 On a divergent build, Guardian may install core hooks only after every required
 pattern and call-site check succeeds. It writes a divergence warning to the

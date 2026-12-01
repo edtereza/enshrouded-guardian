@@ -2,6 +2,11 @@
 
 *Read this in [English](CHANGELOG.md).*
 
+## 3.1.2 — 2026-12-01
+
+- Suportar o build 6b0e847b (SizeOfImage 0x1dfd000). Validar o deslocamento ECS codificado no leitor de componentes e usar a flag verificada 0xe195c8 na leitura do nome, substituindo 0xe179c8 do build anterior. Preservar suporte ao build 6aeb143e, descoberta por patterns e bloqueio de layouts desconhecidos ou divergentes.
+- Validação: 30 testes Rust, 5 testes Node, verificação offline do scanner/perfil contra o executável sincronizado 6b0e847b e metadados da DLL Shroudtopia aprovados. Inspeção estática dos acessos de conexão, singletons, chat e kick documentada em docs/COMPATIBILITY-6b0e847b.md. Sem teste dentro do jogo.
+
 ## 3.1.1 — 2026-11-24
 
 - Na inicialização, marcar cópias persistidas como offline alterando meta.json final=0 antigo para final=1 antes de instalar os hooks. Preservar personagem, conhecimentos, datas do save e outros metadados. Saves periódicos de jogadores conectados voltam a indicar online normalmente; registrar falhas nos metadados.

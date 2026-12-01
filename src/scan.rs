@@ -207,3 +207,31 @@ pub fn achar_componente_nome(img: &Imagem) -> Option<usize> {
     if hits.next().is_some() { return None; }
     Some(img.texto.base + posicao)
 }
+
+/// Read the ECS storage displacement from the verified GetComponent instruction,
+/// rather than assuming that a matching function prologue preserves world layout.
+pub fn component_world_storage(img: &Imagem) -> Option<usize> {
+    let function = achar_componente_nome(img)?;
+    let text = unsafe { bytes(&img.texto) };
+    let offset = function.checked_sub(img.texto.base)?.checked_add(18)?;
+    Some(u32::from_le_bytes(text.get(offset..offset+4)?.try_into().ok()?) as usize)
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    #[test]
+    fn ecs_storage_is_decoded_and_ambiguous_getters_are_rejected() {
+        let getter = [0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,
+            0x57,0x48,0x83,0xec,0x20,0x48,0x8d,0xba,0,0,0,0,0x44,0x89];
+        for storage in [0xe179c0u32,0xe195c0] {
+            let mut text=getter.to_vec();text[18..22].copy_from_slice(&storage.to_le_bytes());
+            let image=|bytes:&[u8]| Imagem{texto:Secao{base:bytes.as_ptr() as usize,tam:bytes.len()},
+                todas:Secao{base:bytes.as_ptr() as usize,tam:bytes.len()}};
+            assert_eq!(component_world_storage(&image(&text)),Some(storage as usize));
+            assert_eq!(component_world_storage(&image(&text[..23])),None);
+            text.extend_from_slice(&text.clone());
+            assert_eq!(component_world_storage(&image(&text)),None);
+        }
+    }
+}

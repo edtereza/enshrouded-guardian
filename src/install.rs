@@ -177,20 +177,23 @@ pub fn instalar() -> bool {
         if logging::verificar_atualizacao() {
             updates::verificar(VERSAO);
         }
-        // Divergent builds can use validated core patterns. Extra features
-        // depending on a fixed layout stay disabled until verified.
-        if !crate::compatibility::verify(&build) {
-            logging::log_servidor(&format!(
-                "WARNING: divergent server build {build}; verified layout build is {}. Core installation requires all byte patterns and call-site checks to pass. Fixed-layout chat, character-name and kick features are disabled",
-                crate::compatibility::VERIFIED_BUILD));
-        }
-        // before any hook: did the server run without the guardian since last time?
-        continuity::conferir();
-
         let img = match imagem(base) {
             Ok(i) => i,
             Err(e) => return desligado(&e),
         };
+        // Divergent builds can use validated core patterns. Extra features
+        // depending on a fixed layout stay disabled until verified.
+        if !crate::compatibility::verify(&build, img.todas.tam, scan::component_world_storage(&img)) {
+            logging::log_servidor(&format!(
+                "WARNING: divergent server build {build}; verified layout build is {}. Core installation requires all byte patterns and call-site checks to pass. Fixed-layout chat, character-name and kick features are disabled",
+                crate::compatibility::VERIFIED_BUILD));
+        }
+        if crate::compatibility::ready() {
+            logging::log_arquivo(&format!("Verified server layout: build {build}, image 0x{:x}, ECS storage 0x{:x}.", img.todas.tam, crate::compatibility::world_guard() - 8));
+        }
+        // before any hook: did the server run without the guardian since last time?
+        continuity::conferir();
+
         let p = match scan::achar(&img) {
             Ok(p) => p,
             Err(e) => return desligado(&e),

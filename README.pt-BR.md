@@ -374,3 +374,7 @@ personagem e continua estático, abrindo localmente sem servidor web. Ao copiar
 fichas, leve também assets/, preservando sua posição ao lado das pastas SteamID.
 O Live Map 1.9.0 serve esses mesmos arquivos mantendo a proteção por chave.
 Versões anteriores dos assets não são removidas, para preservar fichas antigas.
+
+## Compatibilidade dos builds
+
+O perfil atual suporta o build `6b0e847b` (imagem `0x1dfd000`, ECS `0xe195c0`) e mantém o build anterior `6aeb143e` (imagem `0x1dde000`, ECS `0xe179c0`). A leitura de nome usa a flag do mundo correspondente a cada perfil. Timestamp, tamanho da imagem e deslocamento ECS codificado no leitor de componentes precisam coincidir; chat e kick também exigem seus patterns exclusivos. Builds desconhecidos mantêm os recursos de layout fixo desativados. A validação offline não substitui o teste dentro do jogo.
