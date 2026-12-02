@@ -80,7 +80,17 @@ pub fn dados() -> PathBuf {
 
 /// "2026-10-20T14:01:46Z" without depending on date libraries.
 pub fn agora() -> String {
-    let s = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    instante_utc(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64)
+}
+
+pub fn agora_millis() -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let mut text = instante_utc(now.as_secs() as i64);
+    text.pop();
+    format!("{text}.{:03}Z", now.subsec_millis())
+}
+
+fn instante_utc(s: i64) -> String {
     let (dias, resto) = (s.div_euclid(86400), s.rem_euclid(86400));
     // civil_from_days (Howard Hinnant)
     let z = dias + 719468;

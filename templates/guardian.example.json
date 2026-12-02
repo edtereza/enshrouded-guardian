@@ -5,6 +5,11 @@
     "players": []
   },
   "admins": [],
+  "publication": {
+    "enabled": true,
+    "publicIps": [],
+    "steamConnection": null
+  },
   "updates": {
     "enabled": true,
     "downloadAutomatically": false,

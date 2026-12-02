@@ -48,7 +48,7 @@ unsafe extern "system" fn avaliar(
     if resultado == 0 && crate::compatibility::ready() {
         if !conexao.is_null() {
             let nome = nome_da_conexao(conexao);
-            state::registrar_conexao(ler(conexao, 0), nome.as_deref());
+            state::registrar_conexao(ler(conexao, 0), ler(conexao, 0x48), nome.as_deref());
         }
         agendar_reset(conexao);
         anunciar(postar, ler(servidor, 0x60), conexao);
@@ -93,7 +93,6 @@ pub fn iniciar_reset(receber: usize, kick: usize) {
 pub fn ativar_reset(ativo: bool) { RESET_ATIVO.store(ativo, Ordering::Release); }
 pub fn iniciar_nome(funcao: usize) { COMPONENTE_NOME.store(funcao, Ordering::Release); }
 
-#[cfg(feature = "shroudtopia")]
 unsafe extern "C" {
     fn guardian_character_name(server: *mut u8, handle: u32, account: u64,
         component_fn: usize, output: *mut u8, capacity: usize, world_guard: usize) -> bool;
@@ -101,18 +100,13 @@ unsafe extern "C" {
 
 unsafe fn nome_personagem(servidor: *mut u8, s: &Sequencia) -> Option<String> {
     if !crate::compatibility::ready() { return None; }
-    #[cfg(feature = "shroudtopia")]
-    {
-        let mut bytes = [0u8; 257];
-        if !guardian_character_name(servidor, s.handle, s.conta,
-            COMPONENTE_NOME.load(Ordering::Acquire), bytes.as_mut_ptr(), bytes.len(), crate::compatibility::world_guard()) { return None; }
-        let fim = bytes.iter().position(|&b| b == 0)?;
-        let nome = std::str::from_utf8(&bytes[..fim]).ok()?.trim();
-        if nome.is_empty() || nome.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) { return None; }
-        Some(nome.to_owned())
-    }
-    #[cfg(not(feature = "shroudtopia"))]
-    { let _ = (servidor, s); None }
+    let mut bytes = [0u8; 257];
+    if !guardian_character_name(servidor, s.handle, s.conta,
+        COMPONENTE_NOME.load(Ordering::Acquire), bytes.as_mut_ptr(), bytes.len(), crate::compatibility::world_guard()) { return None; }
+    let fim = bytes.iter().position(|&b| b == 0)?;
+    let nome = std::str::from_utf8(&bytes[..fim]).ok()?.trim();
+    if nome.is_empty() || nome.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) { return None; }
+    Some(nome.to_owned())
 }
 
 fn mensagem_reset(etapa: u8, nome: &str) -> Option<String> {
@@ -188,6 +182,13 @@ pub unsafe extern "system" fn receber_reset(servidor: *mut u8) {
     let Some(&(receber, kick)) = RESET_NATIVO.get() else { return };
     receber(servidor);
     if !crate::compatibility::ready() { return; }
+    if !servidor.is_null() && crate::publication::sampling_enabled() {
+        let connections = std::array::from_fn(|i| {
+            let record = servidor.add(0x1e0 + i * 0x148);
+            if ler::<u8>(record, 0xa) == 3 { ler::<u32>(record, 0) } else { 0 }
+        });
+        crate::publication::sample_online(connections);
+    }
     if let Some((id,line))=crate::updater::announcement() {
         let mut sent=true;
         if let Some(&(_,postar))=CHAT.get() {
@@ -254,13 +255,12 @@ mod testes {
         assert!(nome_legivel(&[0xff]).is_none());
         assert!(nome_legivel(b" \r\n\t").is_none());
     }
-    #[cfg(feature = "shroudtopia")]
+
     unsafe extern "system" fn componente_fake(out: *mut u64, world: *mut u8, _: u32, _: u32) {
         out.write(ler::<u64>(world, 8));
         out.add(1).write(8);
     }
 
-    #[cfg(feature = "shroudtopia")]
     #[test]
     fn nome_real_exige_conta_conexao_e_hash_coerentes() {
         unsafe fn escrever<T>(base: *mut u8, offset: usize, value: T) {
@@ -386,7 +386,7 @@ unsafe fn ler<T: Copy>(ptr: *const u8, off: usize) -> T {
     ptr.add(off).cast::<T>().read_unaligned()
 }
 
-fn nome_legivel(bytes: &[u8]) -> Option<String> {
+pub(crate) fn nome_legivel(bytes: &[u8]) -> Option<String> {
     let texto = std::str::from_utf8(bytes).ok()?;
     let texto: String = texto.chars().filter(|c| !c.is_control()
         && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect();

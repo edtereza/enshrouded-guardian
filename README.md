@@ -10,6 +10,8 @@ Guardian stores a reference copy of each player's character on the server, check
 
 **This project is exclusively intended for dedicated servers running `enshrouded_server.exe`. It is not a client mod and is not intended for single-player or player-hosted co-op sessions.**
 
+**Public server list:** [guardian.coddafy.com](https://guardian.coddafy.com/)
+
 Repository: [edtereza/enshrouded-guardian](https://github.com/edtereza/enshrouded-guardian)
 
 ## Human and AI contributions
@@ -40,8 +42,10 @@ This version retains that foundation while adding the features below.
 - **Admin exceptions:** accept an administrator's incoming character as the new server reference, preserving the previous copy.
 - **Connection records:** with the whitelist disabled, record each connected player's SteamID64 and Steam display name.
 - **Reset announcements and reconnection:** broadcast the configured reset messages and request a non-ban kick after the timed sequence, waiting for the complete reset save to be sent.
-- **Static character reports:** generate `server_save.html` with equipment, backpack, skills, knowledge, and validation results. Images, CSS, JavaScript and catalogs are shared in guardian/assets/<version>/; character data stays in each HTML. No web server is needed.
+- **JSON character reports:** save equipment, inventory, skills, knowledge, validation results, SteamID64 and the Steam display name when available. The GUARDIAN SERVERLIST receives the current server report as structured JSON.
 - **English storage:** configuration, technical logs, report fields, and generated filenames use English. The configured in-game announcements remain in Portuguese.
+- **GUARDIAN SERVERLIST:** publish server details, player counts, average ping and JSON character reports to the [public server list](https://guardian.coddafy.com/).
+- **Automatic updates:** the companion can stage compatible updates and restart the server. Both automatic actions default to off.
 - **Preserved history:** keep previous reference copies, rejected saves, original first-join characters, and administrator replacement backups.
 
 ## Dependencies
@@ -51,11 +55,9 @@ This version retains that foundation while adding the features below.
 | Dependency | Purpose |
 | --- | --- |
 | Enshrouded Dedicated Server, Windows x64 | The server executable Guardian hooks into. |
-| Shroudtopia, when using `mods/guardian.dll` | Loads the Guardian module on the dedicated server. |
+| Shroudtopia or Kiln with its Shroudtopia plugin | Loads `mods/guardian.dll` on the dedicated server. |
 
-The alternative `dbghelp.dll` build uses a native proxy-loading mechanism and does not require Shroudtopia. Use one loading method per server.
-
-Players do **not** need EMF, Shroudtopia, or a Guardian client component. The Save Editor application is not required at runtime: the read-only parser, catalogs, and report artwork are bundled into the build. A browser is only needed to open generated HTML reports.
+Players do **not** need EMF, Shroudtopia, or a Guardian client component. The Save Editor application is not required at runtime: the read-only parser and catalogs are bundled into the build.
 
 ### Required to compile
 
@@ -71,13 +73,13 @@ Cargo resolves these dependencies from `Cargo.toml` and `Cargo.lock`:
 | `windows-sys` | Windows APIs, memory hooks, and the release-check HTTP client. |
 | `ruzstd` | Decoding Zstandard-compressed character blocks. |
 | `serde_json` | Configuration, structured records, reports, and migration data. |
-| `cc` | Compiling the optional Shroudtopia C++ adapter. |
+| `cc` | Compiling the Shroudtopia C++ adapter. |
 
 The project uses the static C runtime configuration in `.cargo/config.toml`.
 
 ### Optional tools
 
-- **Node.js:** runs `scripts/migrate-storage.cjs` for an offline storage migration and HTML regeneration. It is not required by the running mod.
+- **Node.js:** runs `scripts/migrate-storage.cjs` for offline storage and JSON schema migration. It is not required by the running mod.
 - **Git:** cloning and contributing to the repository.
 
 ## Installation with Shroudtopia
@@ -108,20 +110,11 @@ The manual layout below explains the included files.
 
 Back up the existing DLL and character data before upgrading. Do not load an older `guardiao.dll` alongside `guardian.dll`.
 
-For the native proxy build, place its `dbghelp.dll` beside `enshrouded_server.exe`. Do not overwrite another loader's DLL or install both Guardian variants together.
+### Installation with Kiln
 
-### Managed hosts and Wine
+With the server stopped, copy the standalone guardian.dll to mods/guardian.dll. The Kiln installation must have kiln/plugins/kiln-shroudtopia.dll. Enable Guardian under mods in kiln/config/shroudtopia/shroudtopia.json, or use the equivalent config within the active profile. Use the standalone DLL with Kiln because the Shroudtopia ZIP also bundles its own loader. On startup, check kiln/logs/kiln.log for Guardian activation.
 
-The [upstream installation guide](https://github.com/nicolasferreiraxn/Enshrouded-Server-Guardian#-installation)
-describes the proxy build on Wine and managed hosts. It reports a different
-installation location on BisectHosting: `DLLMods/dbghelp.dll`, with loader timing
-configured through `DLLMods/chainloader.ini`. Other hosts may reserve or replace
-`dbghelp.dll`; confirm their loading method before deployment.
-
-These are upstream deployment reports, not validation of this expanded version
-on those hosts. The Shroudtopia instructions above remain a separate loading
-method. In this version, configuration and data still belong beside the server
-executable: `guardian.json` and `guardian/`.
+Back up and remove any legacy Guardian proxy from the old install before migrating. Keep the server's guardian.json and guardian/ directory.
 
 When the host provides `DLLMods/loader.log`, Guardian can mirror console output
 there. Check both that log and `guardian/guardian.log` when diagnosing startup.
@@ -130,7 +123,7 @@ Legacy deployment-specific installers have been removed. Use the GitHub Actions 
 
 ## Configuration
 
-Create `guardian.json` beside `enshrouded_server.exe`:
+Guardian creates `guardian.json` beside `enshrouded_server.exe` when missing. At startup and during offline migration, it fills missing settings from the defaults below. Existing settings are preserved. GUARDIAN SERVERLIST assigns `serverId` separately.
 
 ```json
 {
@@ -140,6 +133,11 @@ Create `guardian.json` beside `enshrouded_server.exe`:
     "players": []
   },
   "admins": [],
+  "publication": {
+    "enabled": true,
+    "publicIps": [],
+    "steamConnection": null
+  },
   "updates": {
     "enabled": true,
     "downloadAutomatically": false,
@@ -163,6 +161,7 @@ Use complete SteamID64 values **as strings**, for example `"76561199244298543"`.
 | `updates` | Hidden companion updater settings; automatic download and restart default to false. See [Updater](docs/UPDATER.md). |
 | `whitelist.enabled` | When true, only accounts in `whitelist.players` may join, including administrators. Applies in observe mode too. |
 | `whitelist.players` | Allowed SteamID64 strings. With the whitelist disabled, connections are recorded without automatically changing this list. |
+| `publication` | Controls publication to GUARDIAN SERVERLIST. Enabled by default. See [GUARDIAN SERVERLIST publication](docs/CLUSTER.md). |
 | `admins` | SteamID64 strings whose incoming character replaces the server reference, without a first-join reset or reset kick. This does not grant native game administrator permissions. |
 
 Whitelist and admin lists are reloaded on each join. Changing the operating mode requires a restart. Invalid access configuration refuses new joins and records the reason.
@@ -181,11 +180,21 @@ differences before enabling enforcement. Observe mode still writes server
 reference copies as players progress. Access restrictions and the explicit admin
 override remain independent of regular character enforcement.
 
+## Public server list
+
+Browse dedicated servers at [guardian.coddafy.com](https://guardian.coddafy.com/). On startup, Guardian waits for the game to be ready, requests confirmation of the server ID and stores it as the top-level `serverId` in `guardian.json`. The GUARDIAN SERVERLIST administrator must approve a new build's ingest token. If ID confirmation fails, Guardian stops publication for that run and logs the reason in the server console and logs. Pending character reports stay on disk for the next startup.
+
+| Background upload | When | Data |
+| --- | --- | --- |
+| Server details | Once per startup after ID confirmation | Dedicated server configuration with passwords and credentials removed, executable and Steam builds, Guardian version, observed mods, loader, addresses and capacity. |
+| Presence | Every 15 seconds | Online and registered player counts, plus average ping from recent game samples. Empty servers report zero online players. Missing ping is left unknown. |
+| Character reports | After each server report is saved | Structured JSON with SteamID64, name and save timestamp. Failed deliveries stay queued on disk. |
+
+To opt out, set `publication.enabled` to `false` in `guardian.json` and restart the server. Self-hosted receivers need support for the three message types before upgrading from the older combined upload. See [GUARDIAN SERVERLIST publication](docs/CLUSTER.md) for approval, delivery and diagnostics.
+
 ## How the server reference works
 
-The native proxy forwards `MiniDumpWriteDump` to the Windows implementation.
-The Shroudtopia adapter uses its loader instead. Both builds use the same core
-character-management logic:
+Shroudtopia or Kiln loads the Guardian module. The module implements the core character rules through these hooks:
 
 1. A session hook associates the connection handle with the SteamID64.
 2. A save-read hook checks the character submitted during entry and applies the
@@ -241,14 +250,13 @@ EnshroudedServer/
         ├── meta.json
         ├── client_save.json
         ├── server_save.json
-        ├── server_save.html
         ├── history/
         ├── admin-history/
         ├── original-first-join/
         └── rejected/
 ```
 
-`A.bin` and `K.bin` hold the binary character and knowledge data. JSON reports expose the fields Guardian can decode. `server_save.html` is refreshed when the server save is captured; reload the file in your browser to see the latest generated report.
+`A.bin` and `K.bin` hold the binary character and knowledge data. The Guardian writes character reports as JSON. `server_save.json` is the report published to the GUARDIAN SERVERLIST, and `client_save.json` contains the incoming data. Both include `steamid` as a string and `steamname` as the available Steam display name or `null`. The existing `steam_id_64` field remains available to other consumers. Previously generated HTML can be kept as historical output.
 
 Storage is keyed by **Steam account**, not by a unique character UUID. Different characters from the same account share that account's reference. Names are display information, not identity keys.
 
@@ -286,34 +294,19 @@ Run from a Windows developer environment with Rust and the MSVC tools available:
 
 ```powershell
 # Shroudtopia adapter
-cargo test --locked --target x86_64-pc-windows-msvc --features shroudtopia
-cargo build --locked --release --target x86_64-pc-windows-msvc --features shroudtopia
-```
-
-Rename the resulting `target/x86_64-pc-windows-msvc/release/dbghelp.dll` to `guardian.dll` when installing it in `mods/`. The Rust library output retains the name `dbghelp` for compatibility with the alternative proxy build.
-
-```powershell
-# Native proxy variant
+cargo test --locked --target x86_64-pc-windows-msvc
 cargo build --locked --release --target x86_64-pc-windows-msvc
 ```
+
+Install the compiled `target/x86_64-pc-windows-msvc/release/guardian.dll` in `mods/`.
 
 The optional `scripts/build-shroudtopia.cmd` runs these commands in an MSVC developer environment.
 
 ## Templates and migration
 
-- `templates/save-viewer.html`: the report UI embedded into the DLL at compile time.
 - `templates/guardian.example.json`: an example configuration.
 - `templates/initial-character/`: the initial character model used for resets.
-- `data/save-editor/`: catalogs and embedded item icons.
-
-templates/assets/ holds the viewer CSS, JavaScript and catalog sources, also embedded into the DLL.
-At runtime these assets are written once under guardian/assets/<version>/, shared
-by all character sheets. Keep assets/ beside the account folders when copying
-sheets; a single server_save.html is no longer self-contained. Live Map 1.9.0
-serves these assets with its existing key protection. Old asset versions remain
-so older sheets keep working.
-
-Changing an embedded template requires recompiling the DLL. The server does not need a separate copy of `save-viewer.html`.
+- `data/save-editor/`: catalogs used to decode JSON reports.
 
 Startup migration handles supported legacy storage names and schemas. Original structured files and historical logs are archived instead of being rewritten as purported translations. Conflicting save-data destinations stop activation to avoid overwriting saves.
 If both guardian.json and guardiao.json exist, configuration objects merge
@@ -324,7 +317,7 @@ before merging. Both originals are backed up under guardian/legacy-backup/config
 only guardian.json remains active. Invalid JSON or non-object roots abort the
 configuration migration without changing either original file.
 
-For an offline migration and HTML regeneration, with the server stopped:
+For offline migration, with the server stopped:
 
 ```powershell
 node scripts/migrate-storage.cjs "D:\path\to\EnshroudedServer"
@@ -364,9 +357,7 @@ directory when upgrading so this continuity information is preserved.
 - **Character data, not world rollback:** Guardian's reference files cover the
   character and knowledge blocks. They do not restore terrain, buildings or
   chest contents from a previous world state.
-- **No save uploads:** the release checker contacts GitHub to request release
-  metadata. It does not upload character or world files and does not install
-  downloaded binaries. Set `checkUpdates: false` to disable that check.
+- **Network features:** the release check contacts GitHub. The companion can download compatible releases and apply them when configured. When publication to GUARDIAN SERVERLIST is enabled, Guardian sends server details and JSON character reports as described above.
 - **Engine-dependent:** byte-pattern discovery and compatibility guards reduce
   unsupported access; they do not establish that every future game build will
   behave identically.
@@ -393,8 +384,9 @@ See the [changelog](CHANGELOG.md) for version history.
 ## GitHub builds and complete server package
 
 GitHub Actions builds **only the Shroudtopia adapter** on pushes to main, pull
-requests and manual dispatch. The guardian artifact contains guardian.dll,
-guardian-{version}.zip, guardian-{version}-full.zip and SHA256SUMS.txt and is retained for 90 days.
+requests and manual dispatch. The guardian artifact contains `guardian.dll`,
+`enshrouded_updater-guardian.exe`, `guardian-update.json`, `guardian-{version}.zip`,
+`guardian-{version}-full.zip` and `SHA256SUMS.txt` and is retained for 90 days.
 Tags v<version> must match Cargo.toml and automatically publish those same
 GitHub-built files to Releases after the build succeeds. Packages are never
 compiled locally for distribution.
@@ -419,6 +411,3 @@ Two ZIPs are built and published together. Choose one:
 
 Both extract directly into the server root. Each has a file/hash manifest;
 SHA256SUMS.txt covers both archives and the standalone guardian.dll.
-
-The embedded HTML template contains no example player save; runtime reports
-receive the current account's data from Guardian.

@@ -16,13 +16,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Test Shroudtopia adapter
-        run: cargo test --locked --target x86_64-pc-windows-msvc --features shroudtopia
+        run: cargo test --locked --target x86_64-pc-windows-msvc
       - name: Test offline configuration migration
         run: node --test tests/config-migration.cjs tests/viewer-assets.cjs
       - name: Build Shroudtopia adapter only
-        run: cargo build --locked --release --target x86_64-pc-windows-msvc --features shroudtopia
-      - name: Package DLL and complete server ZIP
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      - name: Package Guardian DLL, updater and both server ZIPs
         shell: pwsh
         run: ./scripts/package-shroudtopia.ps1
       - uses: actions/upload-artifact@v4
@@ -47,5 +50,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes distribution/*
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $names = @(
+            'guardian.dll',
+            'enshrouded_updater-guardian.exe',
+            'guardian-update.json',
+            "guardian-$version.zip",
+            "guardian-$version-full.zip",
+            'SHA256SUMS.txt'
+          )
+          $assets = foreach ($name in $names) {
+            $asset = Join-Path distribution $name
+            if (!(Test-Path -LiteralPath $asset -PathType Leaf)) { throw "Missing release asset: $name" }
+            $asset
+          }
+          gh release create $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes --latest @assets
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }

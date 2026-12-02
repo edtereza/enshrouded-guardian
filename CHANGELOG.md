@@ -2,6 +2,73 @@
 
 *Leia em [português](CHANGELOG.pt-BR.md).*
 
+## 5.1.1 — 2026-12-02
+
+- Publish XP, level and skills when the character's progress is readable and inventory decoding fails.
+- Validate partial character reports with an automated regression test.
+- Publish the versioned Shroudtopia packages, standalone DLL, updater, update manifest and SHA-256 checksums through GitHub Actions.
+
+## 5.1.0 — 2026-12-02
+
+- Publish Live Map status, TCP port and public URL. Prefer the current startup log, then PublicUrl in livemap.ini. Omit access keys and publish a null URL when unavailable.
+- The GUARDIAN SERVERLIST links to Live Map from Active mods, falls back to server IP and map port, and places Players beneath Active mods.
+- Validation: 53 Rust tests and 25 GUARDIAN SERVERLIST tests passed. Windows release compiled.
+
+## 5.0.1 — 2026-12-02
+
+- Match Kiln Shroudtopia activation events to the versions in registration messages so active mods such as Live Map include their version in GUARDIAN SERVERLIST.
+- Validation: 52 Rust tests passed, including version recovery from the actual Kiln log format and exclusion of deactivated mods. Windows release compiled.
+
+## 5.0.0 — 2026-12-02
+
+- Store character reports as JSON only. Publish the server JSON report as the character data and include steamid and steamname. Preserve the existing steam_id_64 field and use null when the Steam display name is unknown. Stop automatic HTML report and asset generation; existing HTML remains available as history.
+- Validation: 51 Rust tests and six Node tests passed. The Windows release compiled. Live delivery was not tested.
+
+## 4.1.1 — 2026-12-02
+
+- Stop all Cluster uploads for the current startup if the server ID request fails or returns no valid ID. Report the reason in the native server log and Guardian log. Retain local character reports for the next startup.
+- Validation: 53 Rust tests passed, including refusal to reuse a cached ID after HTTP 403 or an invalid response. Windows release compiled.
+
+## 4.1.0 — 2026-12-02
+
+- Separate startup metadata, 15-second presence with average ping, and saved character JSON into background publication workers. Confirm the cluster-issued ID on every startup and queue saved reports locally until delivery. Include the server configuration with password and credential fields removed, executable versions, observed mods and the mod loader.
+- Validation: 53 Rust tests and 13 Cluster tests passed. Windows release compiled. No in-game or production delivery test.
+
+## 4.0.0 — 2026-12-02
+
+- Remove the legacy dbghelp proxy and its crash dump forwarding export. Produce guardian.dll directly as the only Guardian library, for Shroudtopia or the Kiln Shroudtopia plugin. Update GitHub builds and installation instructions.
+- Validation: 52 Rust tests passed. The Windows release export table and metadata confirmed guardian.dll, CreateModInstance and removal of MiniDumpWriteDump. No in-game test.
+
+## 3.5.1 — 2026-12-01
+
+- Embed Windows DLL metadata on every build, including file and product versions from Cargo.toml, product and internal names, variant, publisher, copyright, language and project credits. Validate version metadata before producing GitHub packages.
+- Validation: 52 Rust tests passed. Windows FileVersionInfo confirmed the resource fields in the compiled Shroudtopia DLL.
+
+## 3.5.0 — 2026-12-01
+
+- Publish online counts every 15 seconds and on observed join or leave, including zero when empty. Run publication in the background and publish character reports as structured JSON. Builds without live connection records use accepted joins and final saves.
+- Validation: 52 Rust tests and 11 Cluster receiver tests passed. Windows release compiled. Live player events and PostgreSQL migration were not exercised.
+
+## 3.4.2 — 2026-12-01
+
+- Create guardian.json when missing and fill missing settings from the bundled defaults at startup and during offline migration. Preserve existing values and supported legacy settings.
+- Validation: 52 Rust and 4 offline migration tests passed. Windows release compiled.
+
+## 3.4.1 — 2026-12-01
+
+- Save the issued Cluster serverId at the root of guardian.json, preserving other settings. Migrate IDs issued by prior versions before publishing.
+- Validation: 51 Rust tests passed, including migration and settings preservation. Windows release compiled.
+
+## 3.4.0 — 2026-12-01
+
+- Enable Cluster publication by default. Generate and embed a per-build ingest token and obtain a durable server UUID from the Cluster before sending snapshots or character reports. Retry ID issuance with the same saved request key. Remove token and server ID from the published configuration.
+- Validation: 51 Rust and 9 Cluster tests passed. Windows release compiled. Live enrollment was not exercised.
+
+## 3.3.0 — 2026-12-01
+
+- Add optional Guardian Cluster publication behind publication.enabled, off by default. Publish allowlisted configuration, builds, loader observations, player counts, configured addresses, and new character HTML reports over HTTPS with bounded batches, delivery cursors and retry backoff.
+- Validation: 50 Rust tests and three Cluster receiver validation tests passed. Windows release compiled. Live publication was not exercised.
+
 ## 3.2.4 — 2026-12-01
 
 - Apply automatic startup updates without an in-game announcement or countdown after hook readiness. Keep announcements for later/manual updates. Mirror companion operations to the Guardian general log and configured native server log; record startup attempts in events.jsonl.

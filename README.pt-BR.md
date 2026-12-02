@@ -4,6 +4,8 @@
 
 <h1 align="center">Enshrouded Server Guardian</h1>
 
+**Lista pública de servidores:** [guardian.coddafy.com](https://guardian.coddafy.com/)
+
 > **Os créditos pela criação original do Enshrouded Server Guardian pertencem a Nicolas Ferreira.**
 > Este projeto surgiu da recompilação e expansão do [projeto original dele](https://github.com/nicolasferreiraxn/Enshrouded-Server-Guardian)
 > e só existe porque Nicolas o criou e compartilhou antes. Nosso trabalho consiste
@@ -62,6 +64,20 @@ mantém a própria cópia do que gravou por último de cada jogador — e essa c
 | 🔧 **Sobrevive a atualizações** | ganchos achados por padrão de bytes, não por endereço fixo |
 | 🧩 **Combina com o Save Editor** | edite a cópia de um jogador, expulse ele, e ele volta com a sua versão |
 
+## Lista pública de servidores
+
+A GUARDIAN SERVERLIST está em [guardian.coddafy.com](https://guardian.coddafy.com/). A publicação vem habilitada por padrão. Para desativar, defina `publication.enabled` como `false` no `guardian.json` e reinicie o servidor.
+
+Depois que o jogo inicia, o Guardian confirma o ID com a GUARDIAN SERVERLIST e grava `serverId` na raiz do `guardian.json`. O administrador da GUARDIAN SERVERLIST precisa aprovar o token de ingest de cada nova build. Se a confirmação falhar, o Guardian suspende a publicação naquela execução e registra o motivo no console e nos logs do servidor. As fichas ficam na fila local para o próximo startup.
+
+| Envio em segundo plano | Frequência | Dados |
+| --- | --- | --- |
+| Dados do servidor | Uma vez por inicialização, depois de confirmar o ID | Configuração do servidor sem senhas e credenciais, versões, carregador, mods observados, endereços e capacidade. |
+| Presença | A cada 15 segundos | Jogadores online, contas registradas e ping médio. Servidor vazio envia zero jogadores. Ping sem amostra recente fica desconhecido. |
+| Fichas | Após cada gravação da ficha no servidor | JSON com SteamID64, nome e data do save. As fichas aguardam em disco se a entrega falhar. |
+
+Ao hospedar sua própria instância da GUARDIAN SERVERLIST, atualize o receptor para aceitar os três tipos de mensagem antes de atualizar o Guardian. [Documentação da publicação](docs/CLUSTER.md)
+
 ## 🚀 Instalação
 
 1. Abra **[Releases](https://github.com/edtereza/enshrouded-guardian/releases/latest)**.
@@ -70,37 +86,11 @@ mantém a própria cópia do que gravou por último de cada jogador — e essa c
 4. Extraia o pacote ao lado de enshrouded_server.exe e restaure/mescle seus JSONs.
 5. Inicie o servidor e confira guardian/guardian.log.
 
-O pacote atual utiliza Shroudtopia. Os instaladores antigos específicos de ambientes locais foram removidos.
-As orientações abaixo sobre Wine/BisectHosting são referências do projeto original
-e se aplicam à variante proxy, não ao pacote Shroudtopia distribuído pelo Actions.
+### Instalação com Kiln
 
-### 🟣 Na BisectHosting
+Com o servidor parado, copie a DLL avulsa guardian.dll para mods/guardian.dll. A instalação do Kiln deve ter o plugin kiln/plugins/kiln-shroudtopia.dll. Em kiln/config/shroudtopia/shroudtopia.json, ou na configuração equivalente do perfil ativo, adicione o Guardian ao bloco mods com active igual a true. Use a DLL avulsa no Kiln, pois o ZIP do Shroudtopia também inclui o carregador próprio. Confira a ativação em kiln/logs/kiln.log.
 
-A BisectHosting tem um carregador de DLLs próprio, então o arquivo vai em outro lugar:
-
-1. **Pare** o servidor.
-2. Envie o **`dbghelp.dll`** para a pasta **`DLLMods/`** — **não** ao lado do `enshrouded_server.exe`.
-3. Suba o servidor. A pasta `guardian/` e o `guardian.json` continuam ao lado do `enshrouded_server.exe`.
-
-A ordem e o momento de carga podem ser ajustados em `DLLMods/chainloader.ini`, que também tem uma opção de atraso
-para DLLs que precisam do executável do servidor totalmente carregado. O guardião normalmente não precisa de ajuste.
-Para confirmar que está ativo, abra `guardian/guardian.log`: deve aparecer `Ativo (ganchos instalados)`. Se
-aparecer `Não consegui instalar os ganchos neste build do servidor`, dê a ele um atraso no `chainloader.ini`.
-
-> ⚠️ **Em outros hosts gerenciados, confira se eles deixam você manter o seu `dbghelp.dll`.** Alguns trocam esse
-> arquivo a cada boot, porque o carregador de mods deles usa o mesmo nome.
-
-### Hosts que testamos
-
-| host | resultado |
-|---|---|
-| **Nodecraft** | ✅ funciona — o `dbghelp.dll` fica onde foi posto e carrega no boot |
-| **Hospedagem própria (Windows)** | ✅ funciona, sem ressalva |
-| **VPS Linux + Wine** | ⚠️ funciona, mas rodou mal para nós (o `wineserver` virou gargalo; `ntsync` exige kernel ≥ 6.14) |
-| **BisectHosting** | ✅ funciona — envie para `DLLMods/` em vez de ao lado do executável ([detalhes](#-na-bisecthosting)) |
-
-Medido no servidor dedicado do 1.0. Host fora da lista? Ponha a DLL, suba o servidor e veja se
-o arquivo continua lá.
+Ao migrar de uma instalação antiga pelo proxy, faça backup e retire o proxy antigo do Guardian. Preserve guardian.json e a pasta guardian/.
 
 ### 🎚️ Escolhendo o modo
 
@@ -169,9 +159,9 @@ com layout fixo (chat, nome e kick) ficam desligados até a build ser verificada
 
 Na versão 3.0.0, use `guardian.json` e `mods/guardian.dll` (módulo `Guardian` no
 Shroudtopia). Os logs são `guardian/guardian.log` e `guardian/events.jsonl`;
-relatórios por conta: `client_save.json`, `server_save.json` e `server_save.html`.
+relatórios por conta: `client_save.json` e `server_save.json`.
 A migração guarda os originais em `legacy-backup/`. O utilitário offline
-`scripts/migrate-storage.cjs` também permite migrar e regenerar HTMLs com o
+`scripts/migrate-storage.cjs` também permite migrar os relatórios JSON com o
 servidor parado, preservando uma cópia completa fora da pasta ativa.
 
 Desde a versão 2.3.0, os arquivos ficam em `guardian/`. A pasta antiga
@@ -211,23 +201,15 @@ em 40 segundos. A primeira entrada de um personagem já recém-criado não dispa
 essa sequência. Os ganchos são habilitados apenas no build confirmado, com o
 resultado e cada etapa registrados em `guardian/guardian.log`.
 
-O leitor de saves também gera `guardian/<steam_id_64>/server_save.html`
-ao persistir um save do servidor e ao exportar as cópias em disco na inicialização.
-O HTML é estático, incorpora os dados e imagens e abre diretamente no navegador,
-sem servidor web. Cada novo save do servidor substitui a página; recarregue o
-navegador para ver a atualização. A entrada do cliente grava apenas seu JSON e
-não substitui a página do servidor. A geração ocorre na fila de leitura existente.
-As pastas continuam separadas por conta Steam, não por personagem individual.
+O Guardian grava fichas de personagem somente em JSON. O arquivo `guardian/<steam_id_64>/server_save.json` contém a ficha enviada à GUARDIAN SERVERLIST. Ele inclui `steamid` como texto e `steamname` com o nome Steam disponível ou `null`. O campo `steam_id_64` é mantido por compatibilidade. O relatório da entrada do cliente fica em `client_save.json`. HTMLs gerados por versões anteriores podem ser mantidos como histórico.
 
-Para carregar pelo Shroudtopia, compile com `cargo build --release --target x86_64-pc-windows-msvc --features shroudtopia` e instale a DLL resultante como `mods/guardian.dll`. Em `shroudtopia.json`, adicione `"Guardian": { "active": true }` dentro de `mods`. Use uma instalação do Guardião por servidor. A desativação passa a valer após reiniciar o servidor.
+Para carregar pelo Shroudtopia, compile com `cargo build --release --target x86_64-pc-windows-msvc` e instale a DLL resultante como `mods/guardian.dll`. Em `shroudtopia.json`, adicione `"Guardian": { "active": true }` dentro de `mods`. Use uma instalação do Guardião por servidor. A desativação passa a valer após reiniciar o servidor.
 
 <details>
 <summary><b>Os ganchos</b></summary>
 <br>
 
-O servidor carrega o `dbghelp.dll` ao subir — uma biblioteca comum do Windows —, então uma DLL com esse nome na
-pasta do servidor é carregada também. O guardião repassa ao `dbghelp.dll` verdadeiro a única função que o servidor
-quer (`MiniDumpWriteDump`) e instala três ganchos:
+O Guardian é carregado pelo Shroudtopia ou pelo plugin do Kiln e instala os seguintes ganchos:
 
 1. **Início de sessão** — o log que anuncia a entrada de um jogador, onde a Steam ID aparece e é amarrada à sessão.
 2. **Leitura do save** — logo depois que o servidor lê o save de personagem que o cliente mandou.
@@ -283,7 +265,7 @@ de agora mistura "o que o jogador trouxe" com "o que ele jogou depois".
 - **Não é anti-cheat geral.** O que o jogador fizer na sessão é mantido — inclusive o que um trainer fizer enquanto
   ele está conectado.
 - **Não toca no mundo:** construções, baús e tudo fora dos blocos de personagem e de conhecimento ficam como estão.
-- **O único acesso à rede é a consulta de versão:** uma pergunta ao GitHub ao ligar e a cada 24 h (desliga com `"checkUpdates": false`). Nunca baixa nada nem envia nada sobre o seu servidor; todo o resto são arquivos na pasta do servidor.
+- **Acesso à rede:** a consulta de versões usa o GitHub. O atualizador pode baixar versões compatíveis e reiniciar o servidor conforme a configuração. Por padrão, download e reinício automáticos ficam desativados. A publicação na GUARDIAN SERVERLIST segue as regras da seção da lista pública.
 - **Depende das entranhas do servidor.** Se uma atualização mover os padrões, os ganchos não se instalam e a DLL
   sai do caminho.
 
@@ -293,8 +275,8 @@ Os pacotes são gerados exclusivamente pelo **GitHub Actions**, com [log públic
 A build testa e compila somente a versão Shroudtopia. Compilações locais são apenas para desenvolvimento/testes.
 
 ```powershell
-cargo test --locked --target x86_64-pc-windows-msvc --features shroudtopia
-cargo build --locked --release --target x86_64-pc-windows-msvc --features shroudtopia
+cargo test --locked --target x86_64-pc-windows-msvc
+cargo build --locked --release --target x86_64-pc-windows-msvc
 ```
 
 ## 🧩 Da mesma família
@@ -325,7 +307,9 @@ cargo build --locked --release --target x86_64-pc-windows-msvc --features shroud
 ## Builds pelo GitHub e pacote completo
 
 O GitHub Actions compila somente a versão Shroudtopia, executa os testes
-automatizados e gera guardian.dll, ZIP completo e SHA256SUMS.txt. Executa em
+automatizados e gera `guardian.dll`, `enshrouded_updater-guardian.exe`,
+`guardian-update.json`, `guardian-{versão}.zip`, `guardian-{versão}-full.zip`
+e `SHA256SUMS.txt`. Executa em
 push para main, pull requests e acionamento manual. Tags v<versão> devem coincidir
 com Cargo.toml e publicam automaticamente em Releases os arquivos gerados pelo
 GitHub após a build concluir com sucesso. O artefato guardian também fica
@@ -348,9 +332,8 @@ A mesma build gera dois ZIPs. Escolha um:
 - `guardian-{versão}-full.zip`: os mesmos arquivos mais o runtime Visual C++ x64 local e seu aviso de licença.
 
 Ambos são extraídos diretamente na raiz do servidor e possuem manifesto de
-arquivos/hashes. SHA256SUMS.txt cobre os dois ZIPs e guardian.dll.
+arquivos/hashes. `SHA256SUMS.txt` cobre os dois ZIPs, a DLL, o atualizador e o manifesto de atualização.
 O verificador de atualizações consulta as versões estáveis publicadas em Releases.
-O template HTML incorporado não contém mais um save de jogador de exemplo.
 Os testes automatizados não substituem validação dentro do jogo.
 
 
@@ -365,15 +348,6 @@ guardian/legacy-backup/config/merge-<n>/ e somente guardian.json permanece ativo
 JSON inválido ou raiz que não seja objeto interrompe a migração sem alterar os
 dois arquivos de configuração. O helper offline aplica as mesmas regras.
 
-
-### Assets compartilhados das fichas (3.1.0)
-
-CSS, JavaScript, catálogos e imagens ficam em guardian/assets/<versão>/ e são
-gerados uma vez por versão na thread de saves. O HTML mantém os dados do
-personagem e continua estático, abrindo localmente sem servidor web. Ao copiar
-fichas, leve também assets/, preservando sua posição ao lado das pastas SteamID.
-O Live Map 1.9.0 serve esses mesmos arquivos mantendo a proteção por chave.
-Versões anteriores dos assets não são removidas, para preservar fichas antigas.
 
 ## Compatibilidade dos builds
 

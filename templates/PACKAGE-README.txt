@@ -26,11 +26,10 @@ Microsoft Visual C++ Redistributable x64 (required by Shroudtopia).
 Standard ZIP: install Microsoft Visual C++ Redistributable x64 separately.
 Full ZIP: includes the app-local Visual C++ runtime and its license notice.
 The game, Windows system DLLs and player saves are not included.
-Guardian templates, initial-character model and catalogs are embedded in its
-DLL. guardian/ storage is created at runtime. Shared viewer assets are exported
-to guardian/assets/{version}/ once per version. When copying character sheets,
-copy assets/ too and keep it beside the SteamID directories. Live Map 1.9.0
-serves these shared files with its existing access-key protection.
+Guardian includes the initial-character model and report catalogs in the DLL.
+The server writes character reports as JSON under guardian/<SteamID64>/.
+server_save.json is the report sent to GUARDIAN SERVERLIST and contains steamid
+and steamname. Older HTML reports can be kept as historical files.
 No Node.js or Save Editor needed.
 Other existing Shroudtopia mods are not enabled by this base config.
 
@@ -46,3 +45,9 @@ download and restart are OFF by default in guardian.json updates settings.
 Only Guardian DLL updates are supported; saves/configs/loaders are preserved.
 Graceful shutdown is required; no force kill. Shared/missing consoles and
 Windows Job Objects may prevent restart. See docs/UPDATER.md in the repository.
+
+GUARDIAN SERVERLIST
+Browse servers at https://guardian.coddafy.com/. Guardian publishes by default
+after GUARDIAN SERVERLIST confirms its server ID. Set publication.enabled to false in
+guardian.json and restart the server to disable publication. See docs/CLUSTER.md
+for ingest approval, the data sent and publication diagnostics.

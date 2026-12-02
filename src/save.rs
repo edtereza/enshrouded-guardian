@@ -6,7 +6,7 @@ use crate::logging;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, LazyLock, Mutex, OnceLock};
 
 const LIMITE: usize = 64 * 1024 * 1024;
 const EQUIP_MAX: usize = 24;
@@ -134,7 +134,7 @@ fn inventario(p: &[u8], inicio: usize, principal: usize, extra: usize,
     Some((lista, extra, q))
 }
 
-fn ler_personagem(p: &[u8], dados: &Catalogo) -> Result<Value, String> {
+fn ler_personagem(p: &[u8], dados: &Catalogo, relatorio: &mut Value) -> Result<(), String> {
     let nivel = u32_em(p, 0x3a).ok_or("Missing level")?;
     let xp = u32_em(p, 0x3e).ok_or("Missing XP")?;
     let n = u32_em(p, 0x42).ok_or("Missing skill count")? as usize;
@@ -146,6 +146,7 @@ fn ler_personagem(p: &[u8], dados: &Catalogo) -> Result<Value, String> {
         let no = dados.habilidades["nodes"].get(id.to_string()).ok_or_else(|| format!("Unknown skill: {id}"))?;
         habilidades.push(json!({"id": id, "level": s[4], "name": nome(no, id.to_string())}));
     }
+    *relatorio = json!({"level": nivel, "xp": xp, "skills": habilidades});
     let mut classico = None;
     let mut compacto = None;
     let mut n_compactos = 0;
@@ -200,18 +201,19 @@ fn ler_personagem(p: &[u8], dados: &Catalogo) -> Result<Value, String> {
     }
     let c = if n_compactos == 1 { compacto } else { classico }
         .ok_or("Equipment/inventory not found in save")?;
-    Ok(json!({
-        "level": nivel, "xp": xp, "skills": habilidades,
-        "equipment": c.equipamento, "main": c.principal, "extra": c.extra,
-        "equipMask": c.mascara, "equipFree": c.livres,
-        "layout": if c.livres.is_some() { "classic" } else { "compact" },
-        "opaque": {
-            "appearanceAndScalesHex": hex(&p[..0x3a]),
-            "beforeEquipmentHex": hex(&p[fim_habilidades..c.inicio]),
-            "betweenEquipmentAndInventoryHex": hex(&p[c.fim_equip..c.inicio_inv]),
-            "tailHex": hex(&p[c.fim..]),
-        }
-    }))
+    relatorio["equipment"] = json!(c.equipamento);
+    relatorio["main"] = json!(c.principal);
+    relatorio["extra"] = json!(c.extra);
+    relatorio["equipMask"] = json!(c.mascara);
+    relatorio["equipFree"] = json!(c.livres);
+    relatorio["layout"] = json!(if c.livres.is_some() { "classic" } else { "compact" });
+    relatorio["opaque"] = json!({
+        "appearanceAndScalesHex": hex(&p[..0x3a]),
+        "beforeEquipmentHex": hex(&p[fim_habilidades..c.inicio]),
+        "betweenEquipmentAndInventoryHex": hex(&p[c.fim_equip..c.inicio_inv]),
+        "tailHex": hex(&p[c.fim..]),
+    });
+    Ok(())
 }
 
 fn conhecimento(k: &[u8], estado: u8, dados: &Catalogo) -> Result<Value, String> {
@@ -341,14 +343,21 @@ pub fn analisar(a: &[u8], k: Option<&[u8]>, estado: u8) -> Value {
             "level": null, "xp": null, "gameInitializesProgress": true});
         relatorio["validation"]["characterReadable"] = json!(true);
     } else {
-        match descompactar(a).and_then(|p| ler_personagem(&p, dados)) {
-            Ok(c) => {
-                problemas.extend(validar_modelo(&c, dados));
-                relatorio["validation"]["usedSkillPoints"] = json!(pontos_em_uso(&c, dados));
-                relatorio["character"] = c;
+        let personagem = &mut relatorio["character"];
+        match descompactar(a).and_then(|p| ler_personagem(&p, dados, personagem)) {
+            Ok(()) => {
+                problemas.extend(validar_modelo(personagem, dados));
+                relatorio["validation"]["usedSkillPoints"] = json!(pontos_em_uso(personagem, dados));
                 relatorio["validation"]["characterReadable"] = json!(true);
             }
-            Err(erro) => problemas.push(erro),
+            Err(erro) => {
+                if personagem["level"].as_u64().is_some_and(|nivel| nivel <= 1000) {
+                    personagem["format"] = json!("progress_only");
+                } else {
+                    *personagem = Value::Null;
+                }
+                problemas.push(erro);
+            }
         }
     }
     match k.ok_or_else(|| "Unreadable knowledge list".to_string()).and_then(|k| conhecimento(k, estado, dados)) {
@@ -390,27 +399,68 @@ struct Captura {
 }
 
 static FILA: OnceLock<Option<mpsc::SyncSender<Captura>>> = OnceLock::new();
+static STEAM_NAMES: LazyLock<Mutex<HashMap<u64, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) fn record_steam_name(sid: u64, name: &str) {
+    if let Ok(mut names) = STEAM_NAMES.lock() {
+        names.insert(sid, name.to_owned());
+    }
+}
+
+fn kiln_steam_name(log: &str, sid: u64) -> Option<String> {
+    log.lines().rev().find_map(|line| {
+        let (_, event) = line.split_once("[service:kiln-players.dll] players: joined slot ")?;
+        let (_, name_and_identity) = event.split_once(" '")?;
+        let (name, identity) = name_and_identity.rsplit_once("' (steam ")?;
+        let (steamid, _) = identity.split_once(',')?;
+        if steamid.parse::<u64>().ok()? != sid {
+            return None;
+        }
+        crate::chat::nome_legivel(name.as_bytes())
+    })
+}
+
+fn steam_name(data: &std::path::Path, account: &std::path::Path, sid: u64) -> Option<String> {
+    if let Some(name) = STEAM_NAMES.lock().ok().and_then(|names| names.get(&sid).cloned()) {
+        return Some(name);
+    }
+    if let Some(name) = data.parent()
+        .and_then(|root| crate::publication::log_tail(&root.join("kiln/logs/kiln.log")).ok())
+        .and_then(|log| kiln_steam_name(&log, sid))
+    {
+        return Some(name);
+    }
+    let id = sid.to_string();
+    for file in ["server_save.json", "client_save.json"] {
+        let Some(report) = crate::publication::read_json(&account.join(file)) else { continue };
+        if report["steamid"].as_str().or_else(|| report["steam_id_64"].as_str()) != Some(id.as_str()) {
+            continue;
+        }
+        if let Some(name) = report["steamname"].as_str().or_else(|| report["steam_account_name"].as_str())
+            .and_then(|name| crate::chat::nome_legivel(name.as_bytes())) {
+            return Some(name);
+        }
+    }
+    None
+}
 
 fn persistir(raiz: &std::path::Path, c: &Captura) -> std::io::Result<std::path::PathBuf> {
+    let dir = raiz.join(c.sid.to_string());
     let mut valor = analisar(&c.a, c.k.as_deref(), c.estado);
+    valor["steamid"] = json!(c.sid.to_string());
     valor["steam_id_64"] = json!(c.sid.to_string());
+    valor["steamname"] = json!(steam_name(raiz, &dir, c.sid));
     valor["connectionHandle"] = json!(c.handle);
     valor["origin"] = json!(c.origem);
     valor["updatedAtUtc"] = json!(c.quando);
-    let dir = raiz.join(c.sid.to_string());
     let arquivo = if c.origem == "client" { "client_save.json" } else { "server_save.json" };
     std::fs::create_dir_all(&dir)?;
     let bytes = serde_json::to_vec_pretty(&valor)?;
     let destino = dir.join(arquivo);
     logging::gravar_atomico(&destino, &bytes)?;
-    if c.origem != "client" {
-        // Keep the last server view when a client submits another entry save.
-        // HTML failures must not prevent the JSON report from being saved.
-        if let Err(erro) = crate::save_html::gerar(raiz, &valor)
-            .and_then(|html| logging::gravar_atomico(&dir.join("server_save.html"), &html))
-        {
-            logging::log_arquivo(&format!("Save Editor HTML {}: {erro}", c.sid));
-        }
+    if c.origem == "server" {
+        crate::publication::queue_character(raiz, c.sid, &valor);
     }
     Ok(destino)
 }
@@ -459,7 +509,7 @@ pub fn iniciar() {
 pub fn capturar(sid: u64, handle: u32, a: &[u8], k: Option<&[u8]>, estado: u8, origem: &'static str) {
     if let Some(fila) = fila() {
         if fila.try_send(Captura { sid, handle, a: a.to_vec(), k: k.map(<[u8]>::to_vec),
-            estado, origem, quando: logging::agora() }).is_err()
+            estado, origem, quando: logging::agora_millis() }).is_err()
         {
             logging::log_arquivo("Save Editor JSON: capture queue full or unavailable.");
         }
@@ -547,12 +597,31 @@ mod testes {
         }
         let dados = catalogo().unwrap();
         let p = descompactar(&a).unwrap();
-        let modelo = ler_personagem(&p, dados).unwrap();
+        let mut modelo = Value::Null;
+        ler_personagem(&p, dados, &mut modelo).unwrap();
         let id = modelo["main"][0]["itemId"].as_u64().unwrap() as u32;
         let mut entrada = vec![0; 8];
         entrada[1..5].copy_from_slice(&id.to_le_bytes());
         entrada[7] = 0x40;
         assert!(ler_item(&entrada, 0, dados).is_none());
+    }
+
+    #[test]
+    fn preserva_progresso_quando_inventario_nao_pode_ser_lido() {
+        let mut a = bytes(&fixtures()[0]);
+        let habilidades = u32_em(&a, 14 + 0x42).unwrap() as usize;
+        a.truncate(14 + 0x46 + habilidades * 5);
+        let relatorio = analisar(&a, Some(&[]), 1);
+        assert_eq!(relatorio["validation"]["characterReadable"], false);
+        assert_eq!(relatorio["issues"], json!(["Equipment/inventory not found in save"]));
+        let personagem = &relatorio["character"];
+        assert_eq!(personagem["format"], "progress_only");
+        assert_eq!(personagem["level"], 35);
+        assert_eq!(personagem["xp"], 123456);
+        assert_eq!(personagem["skills"].as_array().unwrap().len(), habilidades);
+        assert!(personagem.get("equipment").is_none());
+        a.pop();
+        assert!(analisar(&a, Some(&[]), 1)["character"].is_null());
     }
 
     #[test]
@@ -595,19 +664,29 @@ mod testes {
         let original = std::fs::read(&recebido).unwrap();
         let valor: Value = serde_json::from_slice(&original).unwrap();
         assert_eq!(valor["steam_id_64"], "123");
+        assert_eq!(valor["steamid"], "123");
+        assert!(valor["steamname"].is_null());
+        let kiln_log = "[I 09:02:47.774] [service:kiln-players.dll] players: joined slot 0 entity 1 'Jogador Açor' (steam 76561198000000001, admin 0, perms 0x0) [event 1]";
+        assert_eq!(kiln_steam_name(kiln_log, 76561198000000001).as_deref(), Some("Jogador Açor"));
+        assert!(kiln_steam_name(kiln_log, 76561198000000002).is_none());
         assert_eq!(valor["origin"], "client");
         assert!(valor["character"]["equipment"].as_array().unwrap().len() >= 4);
         c.origem = "server";
+        record_steam_name(c.sid, "Jogador Açor");
         let enviado = persistir(&raiz, &c).unwrap();
         assert_ne!(recebido, enviado);
         assert_eq!(std::fs::read(&recebido).unwrap(), original);
-        let html = std::fs::read(&pagina).unwrap();
+        let server_bytes = std::fs::read(&enviado).unwrap();
+        let server: Value = serde_json::from_slice(&server_bytes).unwrap();
+        assert_eq!(server["steamname"], "Jogador Açor");
+        assert!(!pagina.exists());
         c.origem = "client";
         persistir(&raiz, &c).unwrap();
-        assert_eq!(std::fs::read(&pagina).unwrap(), html);
+        assert_eq!(std::fs::read(&enviado).unwrap(), server_bytes);
         c.origem = "disk_copy";
         persistir(&raiz, &c).unwrap();
-        assert!(std::fs::read_to_string(&pagina).unwrap().contains("disk_copy"));
+        assert!(std::fs::read_to_string(&enviado).unwrap().contains("disk_copy"));
+        assert!(!pagina.exists());
         std::fs::remove_dir_all(raiz).unwrap();
     }
 }

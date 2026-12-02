@@ -419,10 +419,14 @@ pub unsafe fn saida_antes(st: *mut u8) -> Option<u32> {
         return None;
     }
     let handle: u32 = rd(st, 8);
+    let final_: u8 = rd(st, 0x14);
+    if final_ != 0 {
+        crate::publication::track_session(handle, false);
+    }
     let a = ler_array(st.add(0x18), 1);
     let k = ler_k(st)?;
     let k_estado: u8 = rd(st, 0x98);
-    let (versao, final_) = (rd::<u32>(st, 0x10), rd::<u8>(st, 0x14));
+    let versao: u32 = rd(st, 0x10);
     com_estado(|e| {
         if e.rejected.contains(&handle) {
             return None;
@@ -722,14 +726,19 @@ pub fn reset_sincronizado(handle: u32) -> bool {
 
 /// The connection's platform name, not the independently supplied character name.
 /// Logged for every accepted connection while the whitelist is disabled.
-pub fn registrar_conexao(handle: u32, nome: Option<&str>) {
-    let Ok(acesso) = crate::access::carregar(&logging::raiz().join("guardian.json")) else { return };
-    if acesso.exige_identidade() { return; }
+pub fn registrar_conexao(handle: u32, account: u64, nome: Option<&str>) {
     let sid = com_estado(|e| e.steam_do_handle.get(&handle).copied()).flatten();
     let Some(sid) = sid else {
         logging::log_arquivo(&format!("Connection {handle}: could not associate player name with Steam ID."));
         return;
     };
+    if sid == account {
+        if let Some(name) = nome {
+            crate::save::record_steam_name(sid, name);
+        }
+    }
+    let Ok(acesso) = crate::access::carregar(&logging::raiz().join("guardian.json")) else { return };
+    if acesso.exige_identidade() { return; }
     let nome_exibido = nome.unwrap_or("name unavailable");
     logging::registrar("connection_without_whitelist", &[
         ("steamid", texto(&sid.to_string())), ("name", texto(nome_exibido)),

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$DllPath = 'target/x86_64-pc-windows-msvc/release/dbghelp.dll',
+    [string]$DllPath = 'target/x86_64-pc-windows-msvc/release/guardian.dll',
     [string]$UpdaterPath = 'target/x86_64-pc-windows-msvc/release/enshrouded_updater-guardian.exe',
     [string]$CrtDirectory
 )
@@ -17,6 +17,11 @@ if ($env:GITHUB_REF -like 'refs/tags/*' -and $env:GITHUB_REF_NAME -ne "v$version
 }
 $dll = (Resolve-Path -LiteralPath $DllPath).Path
 $updater = (Resolve-Path -LiteralPath $UpdaterPath).Path
+$dllInfo = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($dll)
+if ($dllInfo.FileVersion -cne $version -or $dllInfo.ProductVersion -cne $version -or
+    $dllInfo.OriginalFilename -cne 'guardian.dll' -or [string]::IsNullOrWhiteSpace($dllInfo.FileDescription)) {
+    throw "Guardian DLL version metadata must match Cargo.toml and the Shroudtopia package: $version"
+}
 $ascii = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($dll))
 if (!$ascii.Contains('CreateModInstance')) { throw 'DLL is not the Shroudtopia adapter' }
 $loaderHashes = @{

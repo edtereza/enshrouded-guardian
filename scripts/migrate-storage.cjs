@@ -71,12 +71,14 @@ function migrate(root) {
   const oldConfig = path.join(root, 'guardiao.json');
   const newConfig = path.join(root, 'guardian.json');
   const hasNew = fs.existsSync(newConfig), hasOld = fs.existsSync(oldConfig);
-  let config = readConfig(hasNew ? newConfig : oldConfig);
+  let config = hasNew || hasOld ? readConfig(hasNew ? newConfig : oldConfig) : {};
   if (hasNew && hasOld) {
     const old = readConfig(oldConfig);
     const legacyOlder = fs.statSync(oldConfig, { bigint: true }).mtimeNs <= fs.statSync(newConfig, { bigint: true }).mtimeNs;
     config = legacyOlder ? mergeConfig(config, old) : mergeConfig(old, config);
   }
+  const defaults = readConfig(path.join(__dirname, '../templates/guardian.example.json'));
+  config = mergeConfig(defaults, config);
   const backup = path.join(root, 'guardian-legacy-backup-' + new Date().toISOString().replace(/[:.]/g, '-'));
   fs.cpSync(data, backup, { recursive: true, errorOnExist: true, force: false });
   for (const name of ['guardiao.json', 'guardian.json', 'shroudtopia.json']) {
@@ -118,15 +120,22 @@ function migrate(root) {
     }
   }
 
-  // Regenerate standalone pages with the English template and current report.
-  const { render } = require('./viewer-assets.cjs');
+  // Normalize stored JSON reports without regenerating HTML.
   for (const account of fs.readdirSync(data, { withFileTypes: true })) {
-    if (!account.isDirectory() || !/^\d+$/.test(account.name)) continue;
+    if (!account.isDirectory() || !/^\d{17}$/.test(account.name)) continue;
     const directory = path.join(data, account.name);
-    const reportFile = path.join(directory, 'server_save.json');
-    if (!fs.existsSync(reportFile)) continue;
-    const report = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
-    write(path.join(directory, 'server_save.html'), render(data, report));
+    for (const name of ['client_save.json', 'server_save.json']) {
+      const reportFile = path.join(directory, name);
+      if (!fs.existsSync(reportFile)) continue;
+      const report = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+      if (!report || typeof report !== 'object' || Array.isArray(report)) continue;
+      const existingID = report.steamid ?? report.steam_id_64;
+      if (existingID != null && existingID !== account.name) continue;
+      report.steamid = account.name;
+      report.steam_id_64 = account.name;
+      report.steamname ??= typeof report.steam_account_name === 'string' ? report.steam_account_name : null;
+      write(reportFile, report);
+    }
   }
   for (const name of ['guardian.log', 'events.jsonl']) fs.closeSync(fs.openSync(path.join(data, name), 'a'));
   const version = fs.readFileSync(path.join(__dirname, '../Cargo.toml'), 'utf8').match(/^version\s*=\s*"([^"]+)"/m)[1];

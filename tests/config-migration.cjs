@@ -54,3 +54,23 @@ test('offline migration rejects invalid roots/JSON before modifying either confi
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   }
 });
+
+test('offline migration adds Steam identity to JSON without regenerating HTML', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guardian-json-reports-'));
+  try {
+    const steamid = '76561198000000001';
+    const account = path.join(root, 'guardian', steamid);
+    fs.mkdirSync(account, { recursive: true });
+    const report = path.join(account, 'server_save.json');
+    const html = path.join(account, 'server_save.html');
+    fs.writeFileSync(report, JSON.stringify({ steam_id_64: steamid, steam_account_name: 'Jogador', character: { level: 1 } }));
+    fs.writeFileSync(html, 'historical HTML');
+    migrate(root);
+    assert.deepEqual(JSON.parse(fs.readFileSync(report, 'utf8')), {
+      steam_id_64: steamid, steam_account_name: 'Jogador', character: { level: 1 }, steamid, steamname: 'Jogador',
+    });
+    assert.equal(fs.readFileSync(html, 'utf8'), 'historical HTML');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

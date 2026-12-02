@@ -14,7 +14,7 @@ pub fn log_startup_settings() {
     match Config::load(&logging::raiz()) {
         Ok(config) => {
             let status = |enabled| if enabled { "ENABLED" } else { "DISABLED" };
-            let enabled = config.enabled && cfg!(feature = "shroudtopia");
+            let enabled = config.enabled;
             logging::log(&format!("Auto update: {}. Auto download: {}.",
                 status(enabled && config.download && config.restart),
                 status(enabled && config.download)));
@@ -22,7 +22,6 @@ pub fn log_startup_settings() {
         Err(error) => logging::log(&format!("Auto update: UNAVAILABLE. Auto download: UNAVAILABLE. Invalid updater configuration: {error}")),
     }
 }
-#[cfg(feature = "shroudtopia")]
 pub fn start() {
     static START: Once = Once::new();
     START.call_once(|| {
@@ -33,11 +32,6 @@ pub fn start() {
         });
     });
 }
-#[cfg(not(feature = "shroudtopia"))]
-pub fn start() {
-    logging::log_arquivo("Companion updater is available for the Shroudtopia/Kiln adapter only.");
-}
-#[cfg(feature = "shroudtopia")]
 fn launch() -> Result<(), String> {
     use std::os::windows::{ffi::OsStringExt, process::CommandExt};
     use windows_sys::Win32::{

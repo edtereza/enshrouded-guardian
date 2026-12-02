@@ -31,8 +31,11 @@ unsafe extern "system" fn gancho_entrada(rcx: usize, rdx: usize, r8: usize, r9: 
             core::ptr::write_unaligned(status.add(4).cast::<u32>(), 0);
             *status.add(8) = 0;
             *status = 9;
-        } else if crate::compatibility::ready() {
-            state::sincronizar_formato_entrada(rdx as *const u8, status);
+        } else if rdx != 0 {
+            if crate::compatibility::ready() {
+                state::sincronizar_formato_entrada(rdx as *const u8, status);
+            }
+            crate::publication::track_session(core::ptr::read_unaligned((rdx as *const u8).add(8).cast::<u32>()), true);
         }
     }
     r
@@ -220,7 +223,7 @@ pub fn instalar() -> bool {
         // The chat's connection and reader layouts are verified on this build.
         let ponto_chat = crate::compatibility::ready().then(|| scan::achar_chat(&img)).flatten();
         let ponto_reset = crate::compatibility::ready().then(|| scan::achar_reset_chat(&img)).flatten();
-        let n = state::iniciar(aplicar, build);
+        let n = state::iniciar(aplicar, build.clone());
 
         let s_entrada = salto(bloco, gancho_entrada as *const () as usize);
         let s_saida = salto(bloco + 16, gancho_saida as *const () as usize);
@@ -271,6 +274,7 @@ pub fn instalar() -> bool {
             "Mode: OBSERVE. Differences are only logged; nothing is ever replaced."
         });
         crate::updater::log_startup_settings();
+        crate::publication::start(build, reset_instalado);
     }
     true
 }

@@ -154,10 +154,44 @@ fn migrate_config(root: &Path, data: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn complete_config(root: &Path) -> io::Result<()> {
+    let path = root.join("guardian.json");
+    let defaults: Value = serde_json::from_str(include_str!("../templates/guardian.example.json"))
+        .expect("embedded Guardian configuration template");
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return logging::gravar_atomico(&path, &serde_json::to_vec_pretty(&defaults)?);
+        }
+        Err(error) => return Err(error),
+    };
+    let content = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    let original: Value = serde_json::from_slice(content)?;
+    let mut current = original.clone();
+    let settings = current.as_object_mut().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "Configuration must be a JSON object")
+    })?;
+    // Defaults must not take precedence over supported older setting names.
+    if let Some(legacy) = settings.get("modo").cloned() {
+        settings.entry("mode").or_insert(legacy);
+    }
+    if let Some(whitelist) = settings.get_mut("whitelist").and_then(Value::as_object_mut) {
+        if let Some(legacy) = whitelist.get("steamIds").cloned() {
+            whitelist.entry("players").or_insert(legacy);
+        }
+    }
+    let completed = merge_config(&defaults, &current);
+    if completed != original || content.len() != bytes.len() {
+        logging::gravar_atomico(&path, &serde_json::to_vec_pretty(&completed)?)?;
+    }
+    Ok(())
+}
+
 pub fn migrar(root: &Path) -> io::Result<()> {
     let data = root.join("guardian");
     std::fs::create_dir_all(&data)?;
     migrate_config(root, &data)?;
+    complete_config(root)?;
     walk(&data, &data)
 }
 
@@ -169,6 +203,36 @@ mod tests {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir_all(root.join("guardian")).unwrap();
         root
+    }
+
+    #[test]
+    fn startup_creates_and_completes_defaults_without_overwriting_existing_values() {
+        let root = config_root();
+        let path = root.join("guardian.json");
+        migrar(&root).unwrap();
+        let defaults: Value = serde_json::from_str(include_str!("../templates/guardian.example.json")).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap(), defaults);
+
+        std::fs::write(&path, br#"{"modo":"observar","publication":{"enabled":false,"steamConnection":null},"whitelist":{"enabled":true,"steamIds":["76561198000000001"]},"admins":[],"serverId":"existing","custom":42}"#).unwrap();
+        migrar(&root).unwrap();
+        let completed = std::fs::read(&path).unwrap();
+        let value: Value = serde_json::from_slice(&completed).unwrap();
+        assert_eq!(value["mode"], "observar");
+        assert_eq!(value["publication"]["enabled"], false);
+        assert_eq!(value["publication"]["intervalSeconds"], defaults["publication"]["intervalSeconds"]);
+        assert_eq!(value["publication"]["steamConnection"], Value::Null);
+        assert_eq!(value["whitelist"]["players"], serde_json::json!(["76561198000000001"]));
+        assert_eq!(value["admins"], serde_json::json!([]));
+        assert_eq!(value["serverId"], "existing");
+        assert_eq!(value["custom"], 42);
+        assert_eq!(value["updates"], defaults["updates"]);
+        migrar(&root).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), completed);
+
+        std::fs::write(&path, b"[").unwrap();
+        assert!(migrar(&root).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"[");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
