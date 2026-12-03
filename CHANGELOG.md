@@ -2,6 +2,22 @@
 
 *Leia em [português](CHANGELOG.pt-BR.md).*
 
+## 6.6.0 — 2026-12-03
+
+- Accept and publish GitHub links in `serverUrls`.
+
+## 6.5.0 — 2026-12-03
+
+- Publish multiple server links from `guardian.json` as server metadata.
+
+## 6.4.0 — 2026-12-03
+
+- Publish whether dedicated server access is public, restricted or partial based on group passwords and the legacy server password.
+
+## 6.3.0 — 2026-12-03
+
+- Publish a private configuration history for `guardian.json`, `enshrouded_server.json` and `livemap.ini`. Keep complete Guardian and Live Map settings, including Live Map keys and secrets, and retain the existing filtering of game server credentials.
+
 ## 6.2.0 — 2026-12-02
 
 - Remove the automatic updater, its default settings and its release assets. Keep informational release checks and manual updates.

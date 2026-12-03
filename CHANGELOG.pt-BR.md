@@ -2,6 +2,22 @@
 
 *Read this in [English](CHANGELOG.md).*
 
+## 6.6.0 — 2026-12-03
+
+- Aceitar e publicar links do GitHub em `serverUrls`.
+
+## 6.5.0 — 2026-12-03
+
+- Publicar múltiplos links de `guardian.json` nos metadados do servidor.
+
+## 6.4.0 — 2026-12-03
+
+- Publicar a classificação de acesso do servidor dedicado com base nas senhas dos grupos e na configuração legada de senha.
+
+## 6.3.0 — 2026-12-03
+
+- Enviar um histórico privado de `guardian.json`, `enshrouded_server.json` e `livemap.ini`. Preservar todas as configurações do Guardian e do Live Map, incluindo as chaves e os segredos do Live Map, e manter o filtro de credenciais do servidor de jogo.
+
 ## 6.2.0 — 2026-12-02
 
 - Remover o atualizador automático, suas configurações padrão e seus arquivos de distribuição. Manter a consulta informativa de versões e a instalação manual.

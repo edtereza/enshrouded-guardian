@@ -6,7 +6,7 @@
 
 Server-side character management for **Enshrouded dedicated servers**.
 
-Guardian stores a reference copy of each player's character on the server, checks incoming characters against that copy, and provides access controls, first-join resets, backups, structured logs, and static character reports.
+Guardian stores a reference copy of each player's character on the server, checks incoming characters against that copy, and provides access controls, first-join resets, backups, structured logs, and JSON character reports.
 
 **This project is exclusively intended for dedicated servers running `enshrouded_server.exe`. It is not a client mod and is not intended for single-player or player-hosted co-op sessions.**
 
@@ -133,6 +133,7 @@ Guardian creates `guardian.json` beside `enshrouded_server.exe` when missing. At
     "players": []
   },
   "admins": [],
+  "serverUrls": [],
   "publication": {
     "enabled": true,
     "publicIps": [],
@@ -149,7 +150,11 @@ Use complete SteamID64 values **as strings**, for example `"76561199244298543"`.
 | `mode: "observe"` | Logs regular character differences without replacing or resetting them. |
 | `whitelist.enabled` | When true, only accounts in `whitelist.players` may join, including administrators. Applies in observe mode too. |
 | `whitelist.players` | Allowed SteamID64 strings. With the whitelist disabled, connections are recorded without automatically changing this list. |
-| `publication` | Controls publication to GUARDIAN SERVERLIST. Enabled by default. See [GUARDIAN SERVERLIST publication](docs/CLUSTER.md). |
+| `publication.enabled` | Controls publication to GUARDIAN SERVERLIST. Defaults to `true`. |
+| `publication.publicIps` | Optional public IPv4 or IPv6 addresses. Defaults to `[]`; see the integration guide for source-IP fallback. |
+| `publication.steamConnection` | Optional Steam endpoint object with `ip` and `port`. Defaults to `null`. |
+| `serverUrls` | Links published with server metadata. Each entry has a `type` (`tiktok`, `facebook`, `instagram`, `discord`, `whatsapp` or `github`) and an HTTP or HTTPS `href`. |
+| `serverId` / `serverIngest` | Public and private UUIDs assigned by the API. Keep the pair when moving the same server. |
 | `admins` | SteamID64 strings whose incoming character replaces the server reference, without a first-join reset or reset kick. This does not grant native game administrator permissions. |
 
 Whitelist and admin lists are reloaded on each join. Changing the operating mode requires a restart. Invalid access configuration refuses new joins and records the reason.
@@ -172,15 +177,18 @@ override remain independent of regular character enforcement.
 
 On startup, Guardian confirms the private `serverIngest` from `guardian.json` with GUARDIAN SERVERLIST. The API returns it with the corresponding public `serverId` or issues a new pair if the private ID is unknown or missing. Guardian saves both IDs before publishing. The site uses only the public `serverId`. The GUARDIAN SERVERLIST administrator must approve each new build's ingest token. If identity confirmation or persistence fails, publication stops for that run and pending reports stay on disk. [GUARDIAN SERVERLIST](https://guardian.coddafy.com/)
 
-Guardian verifies the server identity and ingest approval during startup, then authenticates uploads with the resulting session credential. Any later HTTP 403 is recorded in the server log and stops all new publication transfers until restart.
+Guardian verifies the server identity and ingest approval during startup, then authenticates uploads with the resulting session credential. Any later HTTP 403, including a configuration upload, is recorded in the server log and stops all new publication transfers until restart.
+
+The receiver keeps a private history of `guardian.json`, `livemap.ini` when present, and filtered `enshrouded_server.json` settings. The history preserves Live Map keys and secrets in the private database table. [Publication details](docs/CLUSTER.md)
 
 | Background upload | When | Data |
 | --- | --- | --- |
-| Server details | Once per startup after ID confirmation | Dedicated server configuration with passwords and credentials removed, executable and Steam builds, Guardian version, observed mods, loader, addresses and capacity. |
-| Presence | Every 15 seconds | Online and registered player counts, plus average ping from recent game samples. Empty servers report zero online players. Missing ping is left unknown. |
+| Server details | Once per startup after ID confirmation | Filtered game settings, builds, loader, active mods, addresses, capacity, password-based access classification, public `serverUrls`, and Live Map availability. |
+| Presence | Every 15 seconds | Online and registered player counts, active SteamIDs when resolvable, and average ping. Empty servers report zero online players. Missing ping is left unknown. |
 | Character reports | After each server report is saved | Structured JSON with SteamID64, name and save timestamp. Failed deliveries stay queued on disk. |
+| Configuration history | At startup and after observed changes | Private revisions of the Guardian and Live Map configs, plus the game config with credentials filtered. |
 
-To opt out, set `publication.enabled` to `false` in `guardian.json` and restart the server. Self-hosted receivers need support for the three message types before upgrading from the older combined upload. See [GUARDIAN SERVERLIST publication](docs/CLUSTER.md) for approval, delivery and diagnostics.
+To opt out, set `publication.enabled` to `false` in `guardian.json` and restart the server. Update a self-hosted receiver and run its database migrations before deploying the DLL. The integration guide includes a complete link example, the authentication sequence, and troubleshooting. [GUARDIAN SERVERLIST publication](docs/CLUSTER.md)
 
 ## How the server reference works
 
@@ -234,6 +242,8 @@ EnshroudedServer/
     ├── guardian.log
     ├── events.jsonl
     ├── heartbeat.json
+    ├── publication-outbox/
+    ├── publication-state.json
     └── <steam_id_64>/
         ├── A.bin
         ├── K.bin

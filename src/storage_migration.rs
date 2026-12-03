@@ -226,6 +226,7 @@ mod tests {
         assert_eq!(value["serverId"], "existing");
         assert_eq!(value["custom"], 42);
         assert!(value.get("updates").is_none());
+        assert_eq!(value["serverUrls"], serde_json::json!([]));
         migrar(&root).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), completed);
 

@@ -5,6 +5,7 @@
     "players": []
   },
   "admins": [],
+  "serverUrls": [],
   "publication": {
     "enabled": true,
     "publicIps": [],

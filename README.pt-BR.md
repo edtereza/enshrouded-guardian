@@ -70,15 +70,31 @@ A GUARDIAN SERVERLIST está em [guardian.coddafy.com](https://guardian.coddafy.c
 
 Depois que o jogo inicia, o Guardian confirma com a GUARDIAN SERVERLIST o `serverIngest` privado de `guardian.json`. A API devolve esse ID e o `serverId` público associado ou emite um novo par se o identificador privado for desconhecido ou estiver ausente. O Guardian grava ambos antes de publicar. O site usa apenas o `serverId` público. O administrador da GUARDIAN SERVERLIST precisa aprovar o token de ingest de cada nova build. Se a confirmação ou gravação falhar, a publicação é suspensa naquela execução e as fichas ficam na fila local.
 
-O Guardian verifica a identidade do servidor e a aprovação do ingest na inicialização. Os envios seguintes usam a credencial de sessão. Qualquer HTTP 403 posterior é registrado no log do servidor e interrompe todos os novos envios até o reinício.
+O Guardian verifica a identidade do servidor e a aprovação do ingest na inicialização. Os envios seguintes usam uma credencial de sessão mantida em memória. Qualquer HTTP 403 posterior, inclusive no envio de configuração, é registrado no log do servidor e interrompe os novos envios até o reinício.
+
+Use `serverUrls` na raiz de `guardian.json` para publicar os links do servidor. Cada item contém `type` (`tiktok`, `facebook`, `instagram`, `discord`, `whatsapp` ou `github`) e `href` com uma URL HTTP ou HTTPS absoluta, sem usuário ou senha no endereço. É possível cadastrar mais de um link do mesmo tipo. Reinicie o servidor para publicar alterações nos links. Grave `[]` para limpar a lista publicada.
+
+```json
+{
+  "serverUrls": [
+    { "type": "discord", "href": "https://discord.gg/exemplo" },
+    { "type": "github", "href": "https://github.com/exemplo/servidor" }
+  ]
+}
+```
+
+A API mantém um histórico privado de `guardian.json`, `livemap.ini` quando presente e `enshrouded_server.json` com credenciais filtradas. As chaves e os segredos do Live Map ficam na tabela privada do banco. [Detalhes da publicação](docs/CLUSTER.md)
 
 | Envio em segundo plano | Frequência | Dados |
 | --- | --- | --- |
-| Dados do servidor | Uma vez por inicialização, depois de confirmar o ID | Configuração do servidor sem senhas e credenciais, versões, carregador, mods observados, endereços e capacidade. |
-| Presença | A cada 15 segundos | Jogadores online, contas registradas e ping médio. Servidor vazio envia zero jogadores. Ping sem amostra recente fica desconhecido. |
+| Dados do servidor | Uma vez por inicialização, depois de confirmar o ID | Configuração do jogo filtrada, versões, carregador, mods, endereços, capacidade, links e classificação de acesso. |
+| Presença | A cada 15 segundos | Jogadores online, contas registradas, SteamIDs ativos quando identificáveis e ping médio. Servidor vazio envia zero jogadores. |
 | Fichas | Após cada gravação da ficha no servidor | JSON com SteamID64, nome e data do save. As fichas aguardam em disco se a entrega falhar. |
+| Histórico de configuração | Na inicialização e após mudanças detectadas em verificações a cada 5 segundos | Revisões privadas dos arquivos do Guardian, do jogo e do Live Map. |
 
-Ao hospedar sua própria instância da GUARDIAN SERVERLIST, atualize o receptor para aceitar os três tipos de mensagem antes de atualizar o Guardian. [Documentação da publicação](docs/CLUSTER.md)
+O acesso fica **RESTRITO** quando todos os grupos exigem senha, **PUBLICO** quando nenhum exige e **PARCIAL** quando há grupos com e sem senha. A API recebe essa classificação sem receber as senhas do jogo. A whitelist do Guardian é independente dessa classificação.
+
+Ao hospedar sua própria instância, atualize a API e aplique as migrações do banco antes de trocar a DLL. O guia detalha a sessão, os dados públicos e privados e o diagnóstico de publicação. [Documentação da publicação](docs/CLUSTER.md)
 
 ## 🚀 Instalação
 
@@ -101,11 +117,29 @@ O guardião tem dois modos, escolhidos por um arquivo `guardian.json` na raiz do
 
 | modo | `guardian.json` | o que acontece quando um jogador entra com um personagem diferente da cópia do servidor |
 |---|---|---|
-| 🛡️ **Aplicar** (padrão) | `{ "modo": "aplicar" }` — ou nenhum arquivo | a cópia do servidor é posta de volta, e o save recusado fica guardado como prova |
-| 👀 **Observar** | `{ "modo": "observar" }` | só é registrado em `guardian/events.jsonl`; nada é alterado |
+| 🛡️ **Aplicar** (padrão) | `{ "mode": "enforce" }` | o Guardian aplica a cópia do servidor e guarda o save recusado |
+| 👀 **Observar** | `{ "mode": "observe" }` | o Guardian registra a divergência em `guardian/events.jsonl` e preserva o progresso do jogador |
 
 Para trocar: **pare** o servidor, edite ou crie o `guardian.json` e **suba** de novo. O modo só é lido no boot.
 O `guardian/guardian.log` mostra qual modo está ativo (`Mode: ENFORCE` ou `Mode: OBSERVE`).
+
+### Configuração completa
+
+O Guardian cria `guardian.json` ao lado do executável e completa opções ausentes a partir do modelo. [Configuração de exemplo](templates/guardian.example.json)
+
+| Campo | Padrão | Comportamento |
+| --- | --- | --- |
+| `mode` | `enforce` | Modo operacional carregado na inicialização. |
+| `whitelist.enabled` | `false` | Ativa a lista de acesso. |
+| `whitelist.players` | `[]` | SteamIDs permitidos, como texto. |
+| `admins` | `[]` | SteamIDs, como texto, autorizados a atualizar a referência com o personagem recebido. A whitelist também se aplica a essas contas. |
+| `serverUrls` | `[]` | Links públicos do servidor publicados na inicialização. |
+| `publication.enabled` | `true` | Habilita a publicação na GUARDIAN SERVERLIST. |
+| `publication.publicIps` | `[]` | Endereços IPv4 ou IPv6 públicos opcionais. |
+| `publication.steamConnection` | `null` | Endpoint Steam opcional, como `{"ip":"198.51.100.11","port":15637}`. |
+| `serverId` e `serverIngest` | Atribuídos pela API | UUID público e UUID privado. O Guardian os grava no cadastro. Preserve o par ao migrar o mesmo servidor. |
+
+O atualizador automático foi removido. A consulta de versões continua informativa, e a troca da DLL é manual. Ao migrar de uma build que incluía o atualizador, o procedimento de atualização remove `enshrouded_updater-guardian.exe` da raiz com o servidor parado. O bloco legado `updates` é ignorado.
 
 Quando o Steam ID ainda não tem um personagem guardado, o modo aplicar reinicia o personagem em **nível 1 e 0 XP**, sem habilidades compradas nem itens nos inventários e com apenas a calça inicial. A aparência é preservada. Antes da troca, A.bin, K.bin e os metadados recebidos são guardados em `guardian/<steam_id_64>/original-first-join/<data_hora>/`. Um personagem recém-criado que envia só a aparência segue a inicialização normal do jogo. Se a preparação, o backup ou a aplicação falhar, a entrada é recusada e o motivo vai ao log. O modo observar não reinicia personagens. A regra é por conta Steam, não por personagem individual.
 Os arquivos e logs gerados são sempre em inglês, independentemente da configuração antiga de idioma. Os anúncios de chat definidos em português são preservados.

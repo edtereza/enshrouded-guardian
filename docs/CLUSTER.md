@@ -1,31 +1,73 @@
-# Publishing to GUARDIAN SERVERLIST
+# GUARDIAN SERVERLIST integration
 
-Browse the public server list at [guardian.coddafy.com](https://guardian.coddafy.com/).
+Guardian publishes data from an Enshrouded dedicated server to [GUARDIAN SERVERLIST](https://guardian.coddafy.com/). Publication is enabled by default and runs in background workers. Set `publication.enabled` to `false` in `guardian.json` and restart the game server to disable it.
 
-Publication is enabled by default. Set publication.enabled to false in guardian.json and restart the server to disable it. Each build generates a cryptographically random ingest token and embeds it in the DLL. Recompiling in the same build directory reuses that version's token. A new version or a clean build generates a new one. Approve the new ingest in the GUARDIAN SERVERLIST admin panel after its first request. Treat the embedded token as a build identifier because it can be extracted from the DLL. The admin token is separate.
+## Configuration
 
-After the server is ready, Guardian sends `serverIngest` from `guardian.json` and `session: true` to `POST /api/ingest/server-ingest`, authenticated with the build token. It sends `null` when the private ID is missing or empty. The API returns the private `serverIngest`, the public `serverId` and a session credential. If the private ID is unknown or missing, the API issues a new pair of UUID v4 values. Guardian validates the response and atomically saves the IDs before publishing. It keeps the session credential in memory. Each startup uses a fresh UUID v4 idempotency key and reuses it for up to two retries of the same request.
+`guardian.json` lives beside `enshrouded_server.exe`. Guardian fills in missing defaults at startup and preserves existing values. Merge the following example into an existing file so that it retains its assigned IDs, access lists, and other settings.
 
-`serverIngest` is private and is sent only during startup confirmation. The website uses `serverId` for links, history and public responses. The receiver binds the session credential to the public ID during startup.
+```json
+{
+  "serverUrls": [
+    { "type": "discord", "href": "https://discord.gg/example" },
+    { "type": "github", "href": "https://github.com/example/server" },
+    { "type": "github", "href": "https://github.com/example/mods" }
+  ],
+  "publication": {
+    "enabled": true,
+    "publicIps": [],
+    "steamConnection": null
+  }
+}
+```
 
-To assign an independent identity to a cloned server, clear `serverIngest` in the clone before starting it. An installation with only the legacy `serverId` receives a new pair on its first startup. Existing records and URLs remain under their old ID. The old `guardian/publication-identity.json` file is ignored. An invalid configured private UUID, unsuccessful issuance or failed configuration write stops network publication for that startup and logs the reason. Character reports remain queued locally.
-
-Guardian validates ingest approval during the startup ID request. If a subsequent metadata, presence or character request returns HTTP 403, Guardian records the rejected transfer in the native server log and stops all new transfers until the next server startup. Reports awaiting acknowledgment remain queued locally.
-
-Three background workers use `/api/ingest` with the session credential in the HTTPS authorization header. The event body contains its kind and data.
-
-| Kind | When | Contents |
+| Setting | Default | Behavior |
 | --- | --- | --- |
-| server | Once per startup, after server readiness and server ID confirmation. Delivery errors other than HTTP 403 retry. | Dedicated server configuration, executable build, game revision, executable file version when present, Steam and Guardian builds, loader, observed mods, addresses and capacity. |
-| presence | Every 15 seconds after startup metadata is accepted. | Connected player count, active SteamID64 list when available, registered accounts and average ping in milliseconds. |
-| characters | As each server-side JSON report is saved. | SteamID64, name, save time and the exact structured contents of server_save.json. The report includes steamid and steamname. steamname is null when the server does not know the Steam display name. Existing unsent reports are recovered at startup. |
+| `serverUrls` | `[]` | Public links. It accepts multiple entries, including entries of the same type. Types are `tiktok`, `facebook`, `instagram`, `discord`, `whatsapp`, and `github`. Each `href` must be an absolute HTTP or HTTPS URL with a host and no embedded username or password. Guardian skips invalid entries. Save an empty list and restart to remove published links. |
+| `publication.enabled` | `true` | Enables the Server List integration. |
+| `publication.publicIps` | `[]` | Up to 32 IPv4 or IPv6 addresses. An empty list lets the receiver use the source IP where available. |
+| `publication.steamConnection` | `null` | Optional explicit Steam endpoint in the form `{"ip":"198.51.100.11","port":15637}`. The port must be from 1 through 65535. |
+| `serverId` | Assigned by the API | Public UUID used for the listing, detail URL, and related records. |
+| `serverIngest` | Assigned by the API | Private UUID used to confirm the server at startup. |
 
-Password and credential fields are removed recursively from the dedicated server configuration before it is serialized for upload.
+The DLL sends links and other server metadata at startup. Restart the server after changing these settings to refresh the public listing. The private configuration history can record a file change before the startup metadata is refreshed.
 
-Presence uses live connections when available and accepted entries/final saves as a fallback. `onlinePlayerIds` contains SteamID64 strings when the native sample or the fallback resolves every tracked connection. A confirmed empty roster sends zero players and `[]`. An unavailable roster sends `null`. Ping is averaged from the most recent complete game session sample for remote machines. Missing or expired ping measurements are sent as null. Mod names are based on loader observations. On Kiln, Guardian matches activation events to mod registration entries to report their versions. Unavailable versions are left unknown.
+## Startup, identity, and authentication
 
-Pending saved reports are kept under guardian/publication-outbox until GUARDIAN SERVERLIST acknowledges delivery. The delivery cursor lives in guardian/publication-state.json. An outage in the report worker does not hold up the presence worker.
+1. Guardian waits for server readiness, then sends `POST /api/ingest/server-ingest` over HTTPS with the build token, a fresh UUID v4 `Idempotency-Key`, and `session: true`. It includes the saved `serverIngest` or `null`. Two retries are available for transient errors, using the same key for the same request.
+2. The API checks ingest approval and returns the known identity pair or a new pair for an absent or unrecognized private ID. It also returns a session credential. Guardian validates the response and atomically stores `serverId` and `serverIngest` in `guardian.json`. The session credential stays in memory.
+3. Guardian sends startup metadata to `POST /api/ingest`. After the receiver accepts it, Guardian starts the presence, character, and configuration workers. All four event types use the session credential in the HTTPS authorization header.
 
-Deploy the GUARDIAN SERVERLIST receiver and its session migration before replacing the Guardian DLL. The receiver still accepts the Guardian 6.0 publication protocol during the update.
+Each new version or clean build generates an ingest token embedded in the DLL. Recompiling in the same build directory can reuse that version's token. The administrator approves the build in the Server List admin panel after its first request. The build token, the API administrator token, and the per-process session credential serve separate purposes.
 
-Live Map appears as a link in Active mods when enabled. Guardian prefers the URL announced in the current Live Map log, then checks PublicUrl in livemap.ini. It sends null if neither source provides a URL, along with the map TCP port. GUARDIAN SERVERLIST then uses the server IP and map port. The link opens in a new tab without access keys or other query parameters.
+Keep `serverIngest` to preserve the same listing when migrating an installation. Clear it in a clone to register an independent listing before it starts. If an installation only has a legacy `serverId`, the receiver issues a new pair and the old listing keeps its own history. `guardian/publication-identity.json` from older versions is ignored.
+
+## Published events and visibility
+
+| Event | When | Data |
+| --- | --- | --- |
+| `server` | At startup, after identity confirmation | Filtered game configuration, Guardian, game and Steam versions, loader and active mods, connection addresses, capacity, access classification, public links, and Live Map availability. |
+| `presence` | Every 15 seconds after startup metadata is accepted | Online count, registered account count where available, active SteamID64 list when resolvable, and average ping in milliseconds. |
+| `characters` | After each server-side JSON report is saved | SteamID64, available Steam name, save timestamp, and the structured contents of `server_save.json`. Existing unsent reports are recovered at startup. |
+| `configuration` | At startup and when a five-second scan detects a change | Complete `guardian.json`, complete `livemap.ini` when present, and filtered `enshrouded_server.json`. The event includes the filename, observation time, and contents. |
+
+### Access and presence
+
+Guardian determines the `access` field before filtering the game configuration. All groups with passwords produce `password` (**RESTRITO**). All groups without passwords produce `open` (**PUBLICO**). A mix produces `partial` (**PARCIAL**). A nonempty legacy `password` represents a protected default group. An unreadable or invalid configuration leaves access unknown. The result describes game passwords. Guardian's SteamID64 whitelist has its own rules.
+
+Presence uses native connections when available and tracked joins and final saves as a fallback. A confirmed empty roster sends zero players and `[]`. An unresolved roster sends `null` for the identity list. A missing or expired ping sample also produces `null`. On Kiln, Guardian matches activation events to registrations to report mod versions when available.
+
+### Configuration history and Live Map
+
+The receiver stores configuration revisions in PostgreSQL, in `server_configuration_history`, linked to the public server UUID. Identical consecutive snapshots are deduplicated. A file deletion is recorded when a previously registered file disappears. Changes between scans can be missed, and revisions awaiting delivery are held in memory while publication remains active.
+
+The private history stores the complete Guardian configuration and Live Map keys and secrets. Database access to these revisions should be restricted. Game passwords and credential fields are filtered recursively before upload. The site displays the regular filtered metadata and character information. It does not expose the private configuration history or `serverIngest`.
+
+The public Live Map URL is handled separately. Guardian prefers the link announced in the current Live Map log, then `PublicUrl` in `livemap.ini`. If neither provides a usable URL, the receiver can use the server IP and reported map port when Live Map is active. The public link excludes query parameters and access keys.
+
+## Deployment and diagnostics
+
+- For a self-hosted receiver, apply the API database migrations before replacing the DLL. `012_ingest_sessions.sql` supports sessions and `014_server_configuration_history.sql` stores private configuration revisions. Server links use the existing server metadata record.
+- If startup publication receives `403`, check whether the build's ingest is approved, then restart the game server. An invalid identity or a failed write to `guardian.json` also stops publication for that startup. Consult the game server log and `guardian/guardian.log`.
+- If any later event receives `403`, Guardian logs the refused event type and stops new transfers until restart. A request already dispatched may finish. Pending character reports stay in `guardian/publication-outbox`; the acknowledgment cursor is `guardian/publication-state.json`.
+- If a link is missing, check `serverUrls` at the root of `guardian.json`, then confirm the loaded DLL version and whether startup metadata was accepted. Use the public `serverId` in site URLs.

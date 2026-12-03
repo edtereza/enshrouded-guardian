@@ -2,7 +2,7 @@
 use crate::logging;
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     net::IpAddr,
@@ -30,6 +30,8 @@ const SERVER_INGEST_PATH: &str = "/api/ingest/server-ingest";
 const REPORT_LIMIT: u64 = 2 * 1024 * 1024;
 const BODY_LIMIT: usize = 8 * 1024 * 1024;
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(15);
+const CONFIGURATION_INTERVAL: Duration = Duration::from_secs(5);
+const CONFIGURATION_FILES: [&str; 3] = ["enshrouded_server.json", "guardian.json", "livemap.ini"];
 const FORBIDDEN: &str = "HTTP 403";
 const TRANSFERS_STOPPED: &str = "publication transfers stopped";
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -37,6 +39,7 @@ static QUEUE_CHARACTERS: AtomicBool = AtomicBool::new(false);
 static ONLINE: Mutex<Option<(Instant, [u32; 16])>> = Mutex::new(None);
 static CHARACTER_WORKER: OnceLock<std::thread::Thread> = OnceLock::new();
 static PRESENCE_WORKER: OnceLock<std::thread::Thread> = OnceLock::new();
+static CONFIGURATION_WORKER: OnceLock<std::thread::Thread> = OnceLock::new();
 static NATIVE_PRESENCE: AtomicBool = AtomicBool::new(false);
 static TRACKED_SESSIONS: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
 
@@ -132,6 +135,21 @@ fn address(value: &Value) -> Option<IpAddr> {
 struct Config {
     addresses: Vec<IpAddr>,
     steam: Value,
+    server_urls: Vec<Value>,
+}
+
+fn server_url(entry: &Value) -> Option<Value> {
+    let kind = entry["type"].as_str()?;
+    if !matches!(kind, "tiktok" | "facebook" | "instagram" | "discord" | "whatsapp" | "github") {
+        return None;
+    }
+    let href = url::Url::parse(entry["href"].as_str()?).ok()?;
+    if !matches!(href.scheme(), "http" | "https") || href.host().is_none()
+        || !href.username().is_empty() || href.password().is_some()
+    {
+        return None;
+    }
+    Some(json!({"type":kind,"href":href.as_str()}))
 }
 
 impl Config {
@@ -172,7 +190,8 @@ impl Config {
                 .ok_or("invalid publication.steamConnection.port")?;
             json!({"ip":ip, "port":port})
         };
-        Ok(Some(Self { addresses, steam }))
+        let server_urls = value["serverUrls"].as_array().into_iter().flatten().filter_map(server_url).collect();
+        Ok(Some(Self { addresses, steam, server_urls }))
     }
 }
 
@@ -305,7 +324,7 @@ fn metadata(
     game: &Value,
     native_log: &Path,
 ) -> Value {
-    let configuration = redact(game);
+    let configuration = if game.is_object() { redact(game) } else { json!({}) };
     let capacity = game["slotCount"].as_u64().filter(|n| *n <= i32::MAX as u64);
     let (loader, mut mods) = loader_details(root, started);
     let live_map = live_map_details(root, game, &mods);
@@ -322,11 +341,38 @@ fn metadata(
         .take(100)
         .collect();
     json!({
-        "kind":"server", "name":name, "observedAt":logging::agora_millis(),
+        "kind":"server", "name":name, "observedAt":logging::agora_millis(), "access":server_access(game),
         "configuration":configuration, "builds":{"game":build, "gameRevision":revision,
             "executableVersion":executable_version, "guardian":env!("CARGO_PKG_VERSION"), "steam":steam_build(root)},
         "mods":mods, "modLoader":loader, "liveMap":live_map, "publicIps":config.addresses, "steamConnection":config.steam,
-        "capacity":capacity, "availabilityPct":null
+        "capacity":capacity, "availabilityPct":null, "serverUrls":config.server_urls
+    })
+}
+
+fn server_access(game: &Value) -> Option<&'static str> {
+    let game = game.as_object()?;
+    let requires_password = |password: Option<&Value>| match password {
+        None | Some(Value::Null) => Some(false),
+        Some(Value::String(value)) => Some(!value.is_empty()),
+        _ => None,
+    };
+    // A legacy nonempty password becomes a protected default group.
+    let mut protected = requires_password(game.get("password"))?;
+    let mut open = false;
+    if let Some(groups) = game.get("userGroups") {
+        for group in groups.as_array()? {
+            let group = group.as_object()?;
+            if requires_password(group.get("password"))? {
+                protected = true;
+            } else {
+                open = true;
+            }
+        }
+    }
+    Some(match (protected, open) {
+        (true, true) => "partial",
+        (true, false) => "password",
+        (false, _) => "open",
     })
 }
 
@@ -917,7 +963,7 @@ fn new_request_key() -> std::io::Result<String> {
 }
 
 fn wake_publication_workers() {
-    for thread in [CHARACTER_WORKER.get(), PRESENCE_WORKER.get()]
+    for thread in [CHARACTER_WORKER.get(), PRESENCE_WORKER.get(), CONFIGURATION_WORKER.get()]
         .into_iter()
         .flatten()
     {
@@ -1082,13 +1128,15 @@ fn parse_server_ingest_response(response: &[u8], requested_ingest: Option<&str>)
 
 fn publish(root: &Path, build: &str, started: &str, config: Config) -> std::io::Result<()> {
     let data = root.join("guardian");
-    let game = read_json(&root.join("enshrouded_server.json"))
+    let game_path = root.join("enshrouded_server.json");
+    let game = read_json(&game_path)
         .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}));
+        .unwrap_or(Value::Null);
     let native_log = root
         .join(game["logDirectory"].as_str().unwrap_or("./logs"))
         .join("enshrouded_server.log");
     wait_for_startup(&native_log);
+    let game = read_json(&game_path).filter(Value::is_object).unwrap_or(game);
     let session = resolve_server_ingest(
         root,
         |key, saved_ingest| {
@@ -1131,6 +1179,11 @@ fn publish(root: &Path, build: &str, started: &str, config: Config) -> std::io::
     std::thread::Builder::new()
         .name("guardian-cluster-presence".into())
         .spawn(move || publish_presence(&presence_data, &presence_token, &native_log))?;
+    let config_root = root.to_path_buf();
+    let config_token = session.token.clone();
+    std::thread::Builder::new()
+        .name("guardian-cluster-configuration".into())
+        .spawn(move || publish_configurations(&config_root, &config_token))?;
     std::thread::Builder::new()
         .name("guardian-cluster-characters".into())
         .spawn(move || publish_characters(&data, &session.identity.server_ingest, &session.token))?;
@@ -1155,6 +1208,100 @@ fn send(body: &Value, token: &str) -> Result<(), String> {
             ));
         },
     )
+}
+
+fn configuration_contents(root: &Path, name: &str) -> std::io::Result<Value> {
+    use std::io::{Error, ErrorKind};
+    let file = match File::open(root.join(name)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Value::Null),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.take(BODY_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > BODY_LIMIT {
+        return Err(Error::other("configuration exceeds the publication size limit"));
+    }
+    let content = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        let little_endian = bytes[0] == 0xff;
+        let mut pairs = bytes[2..].chunks_exact(2);
+        let units: Vec<u16> = pairs.by_ref().map(|pair| {
+            let pair = [pair[0], pair[1]];
+            if little_endian { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) }
+        }).collect();
+        if !pairs.remainder().is_empty() {
+            return Err(Error::new(ErrorKind::InvalidData, "incomplete UTF-16 configuration"));
+        }
+        String::from_utf16(&units).map_err(|_| Error::new(ErrorKind::InvalidData, "invalid UTF-16 configuration"))?
+    } else {
+        String::from_utf8(bytes).map_err(|_| Error::new(ErrorKind::InvalidData, "invalid UTF-8 configuration"))?
+    };
+    let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
+    if name == "livemap.ini" {
+        return Ok(json!(content));
+    }
+    let value: Value = serde_json::from_str(content)
+        .map_err(|_| Error::new(ErrorKind::InvalidData, "invalid JSON configuration"))?;
+    if !value.is_object() {
+        return Err(Error::new(ErrorKind::InvalidData, "configuration must be a JSON object"));
+    }
+    if name == "enshrouded_server.json" {
+        return Ok(redact(&value));
+    }
+    Ok(value)
+}
+
+fn queue_configuration_changes(
+    root: &Path,
+    observed: &mut BTreeMap<&'static str, Value>,
+    pending: &mut VecDeque<Value>,
+    read_errors: &mut HashSet<&'static str>,
+) {
+    for name in CONFIGURATION_FILES {
+        let result = configuration_contents(root, name).and_then(|contents| {
+            if observed.get(name) == Some(&contents) {
+                return Ok(());
+            }
+            let body = json!({ "kind": "configuration", "file": name,
+                "observedAt": logging::agora_millis(), "contents": contents });
+            if serde_json::to_vec(&body)?.len() > BODY_LIMIT {
+                return Err(std::io::Error::other("configuration exceeds the request size limit"));
+            }
+            observed.insert(name, contents);
+            pending.push_back(body);
+            Ok(())
+        });
+        match result {
+            Ok(()) => { read_errors.remove(name); }
+            Err(error) if read_errors.insert(name) => {
+                logging::log_arquivo(&format!("Could not read {name} for Cluster history ({error})."));
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+fn publish_configurations(root: &Path, token: &str) {
+    let _ = CONFIGURATION_WORKER.set(std::thread::current());
+    let mut observed = BTreeMap::new();
+    let mut read_errors = HashSet::new();
+    let mut pending = VecDeque::new();
+    while sampling_enabled() {
+        queue_configuration_changes(root, &mut observed, &mut pending, &mut read_errors);
+        while let Some(body) = pending.front() {
+            if let Err(error) = send(body, token) {
+                if sampling_enabled() {
+                    let name = body["file"].as_str().unwrap_or("configuration");
+                    logging::log_arquivo(&format!("Cluster history delivery for {name} failed ({error}); retrying."));
+                }
+                break;
+            }
+            pending.pop_front();
+        }
+        if sampling_enabled() {
+            std::thread::park_timeout(CONFIGURATION_INTERVAL);
+        }
+    }
 }
 
 fn publish_presence(data: &Path, token: &str, native_log: &Path) {
@@ -1336,6 +1483,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn classifies_game_access_using_group_and_legacy_passwords() {
+        for (game, expected) in [
+            (json!({}), Some("open")),
+            (json!({"password":"", "userGroups":[{"password":"code"}]}), Some("password")),
+            (json!({"userGroups":[{"password":" "}, {"password":"code"}]}), Some("password")),
+            (json!({"userGroups":[{"password":""}, {}]}), Some("open")),
+            (json!({"userGroups":[{"password":"code"}, {"password":null}]}), Some("partial")),
+            (json!({"password":"legacy"}), Some("password")),
+            (json!({"password":"legacy", "userGroups":[{"password":""}]}), Some("partial")),
+            (json!({"userGroups":[{"password":true}]}), None),
+            (json!({"userGroups":{}}), None),
+            (Value::Null, None),
+        ] {
+            assert_eq!(server_access(&game), expected, "{game}");
+        }
+    }
+
+    #[test]
+    fn configuration_history_keeps_private_settings_and_queues_only_changes() {
+        let root = std::env::temp_dir().join(nonce());
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("guardian.json"), br#"{"serverIngest":"local-id","mode":"observe"}"#).unwrap();
+        fs::write(root.join("enshrouded_server.json"), br#"{"name":"Realm","password":"game-secret"}"#).unwrap();
+        let ini = "[LiveMap]\r\nKey=map-key\r\nSecret=map-secret\r\n";
+        let mut utf16 = vec![0xff, 0xfe];
+        utf16.extend(ini.encode_utf16().flat_map(u16::to_le_bytes));
+        fs::write(root.join("livemap.ini"), utf16).unwrap();
+
+        let mut observed = BTreeMap::new();
+        let mut pending = VecDeque::new();
+        let mut errors = HashSet::new();
+        queue_configuration_changes(&root, &mut observed, &mut pending, &mut errors);
+        assert_eq!(pending.len(), 3);
+        assert_eq!(pending[0]["contents"], json!({"name":"Realm"}));
+        assert_eq!(pending[1]["contents"]["serverIngest"], "local-id");
+        assert_eq!(pending[2]["contents"], ini);
+        queue_configuration_changes(&root, &mut observed, &mut pending, &mut errors);
+        assert_eq!(pending.len(), 3);
+
+        fs::write(root.join("guardian.json"), br#"{"mode":"enforce","serverIngest":"local-id"}"#).unwrap();
+        fs::remove_file(root.join("livemap.ini")).unwrap();
+        queue_configuration_changes(&root, &mut observed, &mut pending, &mut errors);
+        assert_eq!(pending.len(), 5);
+        assert_eq!(pending[3]["contents"]["mode"], "enforce");
+        assert!(pending[4]["contents"].is_null());
+        assert!(errors.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn tracked_sessions_publish_player_ids_without_the_native_presence_hook() {
         let sessions = Mutex::new(HashSet::from([42]));
         let id = "76561199244298543";
@@ -1473,7 +1670,14 @@ mod tests {
         )
         .unwrap();
         assert!(Config::load(&root).unwrap().is_none());
-        fs::write(root.join("guardian.json"), r#"{"publication":{}}"#).unwrap();
+        fs::write(root.join("guardian.json"), r#"{"publication":{},"serverUrls":[
+          {"type":"discord","href":"https://discord.gg/example"},
+          {"type":"github","href":"https://github.com/example/project"},
+          {"type":"instagram","href":"http://example.com/community"},
+          {"type":"discord","href":"javascript:alert(1)"},
+          {"type":"other","href":"https://example.com"},
+          {"type":"discord","href":"https://user:secret@example.com"}
+        ]}"#).unwrap();
         let config = Config::load(&root).unwrap().unwrap();
         fs::write(
             root.join("enshrouded_server.json"),
@@ -1490,6 +1694,12 @@ mod tests {
             &root.join("logs/enshrouded_server.log"),
         );
         assert_eq!(body["capacity"], 16);
+        assert_eq!(body["serverUrls"], json!([
+            {"type":"discord","href":"https://discord.gg/example"},
+            {"type":"github","href":"https://github.com/example/project"},
+            {"type":"instagram","href":"http://example.com/community"}
+        ]));
+        assert_eq!(body["access"], "password");
         assert!(body.get("onlinePlayers").is_none());
         assert!(body.get("serverIngest").is_none());
         assert!(body.get("serverId").is_none());
@@ -1498,6 +1708,7 @@ mod tests {
             json!({"name":"Test server","slotCount":16})
         );
         assert!(!body.to_string().contains(INGEST));
+        assert!(!body.to_string().contains("do-not-export"));
 
         let id = "76561199244298543";
         let report = json!({"steamid":id,"steam_id_64":id,"steamname":"Steam Player","updatedAtUtc":"2026-12-01T00:00:00Z","character":{"level":1}});
