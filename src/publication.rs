@@ -8,7 +8,10 @@ use std::{
     net::IpAddr,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        atomic::{
+            AtomicBool,
+            Ordering::{AcqRel, Acquire, Relaxed, Release},
+        },
         Mutex, OnceLock,
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -22,42 +25,57 @@ const INGEST: &str = include_str!(concat!(
     ".txt"
 ));
 const HOST: &str = "guardian.coddafy.com";
+const INGEST_PATH: &str = "/api/ingest";
+const SERVER_INGEST_PATH: &str = "/api/ingest/server-ingest";
 const REPORT_LIMIT: u64 = 2 * 1024 * 1024;
 const BODY_LIMIT: usize = 8 * 1024 * 1024;
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(15);
+const FORBIDDEN: &str = "HTTP 403";
+const TRANSFERS_STOPPED: &str = "publication transfers stopped";
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static QUEUE_CHARACTERS: AtomicBool = AtomicBool::new(false);
-static ONLINE: AtomicU64 = AtomicU64::new(0);
+static ONLINE: Mutex<Option<(Instant, [u32; 16])>> = Mutex::new(None);
 static CHARACTER_WORKER: OnceLock<std::thread::Thread> = OnceLock::new();
+static PRESENCE_WORKER: OnceLock<std::thread::Thread> = OnceLock::new();
 static NATIVE_PRESENCE: AtomicBool = AtomicBool::new(false);
 static TRACKED_SESSIONS: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
 
-fn seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 pub fn sampling_enabled() -> bool {
-    ENABLED.load(Relaxed)
+    ENABLED.load(Acquire)
 }
 
 pub fn sample_online(connections: [u32; 16]) {
-    let count = connections.iter().filter(|handle| **handle != 0).count();
-    ONLINE.store((seconds() << 8) | count as u64, Relaxed);
+    if let Ok(mut sample) = ONLINE.try_lock() {
+        *sample = Some((Instant::now(), connections));
+    }
 }
 
-fn online() -> Option<u64> {
+fn online() -> (usize, Option<Vec<String>>) {
     if !NATIVE_PRESENCE.load(Relaxed) {
-        return TRACKED_SESSIONS
-            .get()?
-            .lock()
-            .ok()
-            .map(|sessions| sessions.len() as u64);
+        return tracked_presence(
+            TRACKED_SESSIONS.get_or_init(|| Mutex::new(HashSet::new())),
+            crate::state::steam_ids_for_connections,
+        );
     }
-    let sample = ONLINE.load(Relaxed);
-    (sample != 0 && seconds().abs_diff(sample >> 8) <= 10).then_some(sample & 255)
+    let Some((at, handles)) = ONLINE.lock().ok().and_then(|sample| *sample) else {
+        return (0, None);
+    };
+    if at.elapsed() > Duration::from_secs(10) {
+        return (0, None);
+    }
+    let connections: Vec<_> = handles.into_iter().filter(|handle| *handle != 0).collect();
+    (connections.len(), crate::state::steam_ids_for_connections(&connections))
+}
+
+fn tracked_presence(
+    sessions: &Mutex<HashSet<u32>>,
+    resolve: impl FnOnce(&[u32]) -> Option<Vec<String>>,
+) -> (usize, Option<Vec<String>>) {
+    let connections: Vec<_> = match sessions.lock() {
+        Ok(sessions) => sessions.iter().copied().collect(),
+        Err(_) => return (0, None),
+    };
+    (connections.len(), resolve(&connections))
 }
 
 pub fn track_session(handle: u32, joined: bool) {
@@ -87,6 +105,24 @@ pub(crate) fn read_json(path: &Path) -> Option<Value> {
         return None;
     }
     serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data)).ok()
+}
+
+fn nonce() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("{}-{nanos}", std::process::id())
+}
+
+fn write_json_atomically(path: &Path, value: &Value) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(value)?;
+    let temporary = path.with_extension(format!("{}.tmp", nonce()));
+    let result = fs::write(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 fn address(value: &Value) -> Option<IpAddr> {
@@ -264,7 +300,6 @@ fn encode_character(
 fn metadata(
     root: &Path,
     config: &Config,
-    server_id: &str,
     build: &str,
     started: &str,
     game: &Value,
@@ -282,12 +317,12 @@ fn metadata(
     let name: String = game["name"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or(server_id)
+        .unwrap_or("Guardian")
         .chars()
         .take(100)
         .collect();
     json!({
-        "kind":"server", "serverId":server_id, "name":name, "observedAt":logging::agora_millis(),
+        "kind":"server", "name":name, "observedAt":logging::agora_millis(),
         "configuration":configuration, "builds":{"game":build, "gameRevision":revision,
             "executableVersion":executable_version, "guardian":env!("CARGO_PKG_VERSION"), "steam":steam_build(root)},
         "mods":mods, "modLoader":loader, "liveMap":live_map, "publicIps":config.addresses, "steamConnection":config.steam,
@@ -313,6 +348,7 @@ fn redact(value: &Value) -> Value {
                         "credential",
                         "apikey",
                         "privatekey",
+                        "serveringest",
                     ]
                     .iter()
                     .any(|word| normalized.contains(word));
@@ -717,6 +753,7 @@ impl Drop for Handle {
 fn post(
     path: &str,
     body: &[u8],
+    bearer: &str,
     key: Option<&str>,
     expected_status: u32,
 ) -> Result<Vec<u8>, String> {
@@ -766,12 +803,15 @@ fn post(
             return Err(network_error());
         }
         let mut headers =
-            format!("Content-Type: application/json\r\nAuthorization: Bearer {INGEST}\r\n");
+            format!("Content-Type: application/json\r\nAuthorization: Bearer {bearer}\r\n");
         if let Some(key) = key {
             headers.push_str(&format!("Idempotency-Key: {key}\r\n"));
         }
         let headers = wide(&headers);
         let size = body.len() as u32;
+        if path == INGEST_PATH && !sampling_enabled() {
+            return Err(TRANSFERS_STOPPED.into());
+        }
         if WinHttpSendRequest(
             request.0,
             headers.as_ptr(),
@@ -835,7 +875,7 @@ fn post(
 fn uuid_v4(id: &str) -> bool {
     id.len() == 36
         && id.as_bytes()[14] == b'4'
-        && b"89ab".contains(&id.as_bytes()[19])
+        && b"89abAB".contains(&id.as_bytes()[19])
         && id.bytes().enumerate().all(|(index, byte)| {
             if matches!(index, 8 | 13 | 18 | 23) {
                 byte == b'-'
@@ -876,85 +916,168 @@ fn new_request_key() -> std::io::Result<String> {
     Ok(key)
 }
 
-fn retry<T>(description: &str, mut send: impl FnMut() -> Result<T, String>) -> T {
+fn wake_publication_workers() {
+    for thread in [CHARACTER_WORKER.get(), PRESENCE_WORKER.get()]
+        .into_iter()
+        .flatten()
+    {
+        thread.unpark();
+    }
+}
+
+fn transfer(
+    enabled: &AtomicBool,
+    send: impl FnOnce() -> Result<(), String>,
+    on_forbidden: impl FnOnce(),
+) -> Result<(), String> {
+    if !enabled.load(Acquire) {
+        return Err(TRANSFERS_STOPPED.into());
+    }
+    let result = send();
+    if result.as_ref().is_err_and(|error| error == FORBIDDEN) && enabled.swap(false, AcqRel) {
+        on_forbidden();
+    }
+    result
+}
+
+fn send_startup_metadata(body: &Value, token: &str) -> bool {
     let mut delay = 5;
-    loop {
-        match send() {
-            Ok(result) => return result,
+    while sampling_enabled() {
+        match send(body, token) {
+            Ok(()) => return true,
+            Err(_) if !sampling_enabled() => return false,
             Err(error) => {
-                let approval = if error == "HTTP 403" {
-                    " Check ingest approval in the cluster panel."
-                } else {
-                    ""
-                };
                 logging::log_arquivo(&format!(
-                    "Cluster {description} failed ({error}); retry in {delay}s.{approval}"
+                    "Cluster startup metadata failed ({error}); retry in {delay}s."
                 ));
                 std::thread::sleep(Duration::from_secs(delay));
                 delay = (delay * 2).min(300);
             }
         }
     }
+    false
 }
 
-fn save_server_id(root: &Path, id: &str) -> std::io::Result<()> {
-    let path = root.join("guardian.json");
-    let mut config = match fs::read(&path) {
-        Ok(bytes) => {
-            serde_json::from_slice::<Value>(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))?
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => json!({}),
-        Err(error) => return Err(error),
-    };
-    let object = config.as_object_mut().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "guardian.json must be an object",
-        )
-    })?;
-    if object.get("serverId").and_then(Value::as_str) == Some(id) {
-        return Ok(());
+fn read_guardian_config(path: &Path) -> std::io::Result<serde_json::Map<String, Value>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(
+            bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes),
+        )?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Map::new()),
+        Err(error) => Err(error),
     }
-    object.insert("serverId".into(), json!(id));
-    crate::updater_common::atomic_json(&path, &config).map_err(std::io::Error::other)
 }
 
-fn resolve_server_id(
+fn configured_server_ingest(config: &serde_json::Map<String, Value>) -> std::io::Result<Option<&str>> {
+    match config.get("serverIngest") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(id)) if id.trim().is_empty() => Ok(None),
+        Some(Value::String(id)) if uuid_v4(id) => Ok(Some(id)),
+        _ => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "guardian.json contains an invalid serverIngest; expected a UUID v4",
+        )),
+    }
+}
+
+fn retryable_issuance_error(error: &str) -> bool {
+    error.starts_with("HTTPS request failed (")
+        || error == "incomplete server ID response"
+        || error
+            .strip_prefix("HTTP ")
+            .and_then(|status| status.parse::<u32>().ok())
+            .is_some_and(|status| matches!(status, 408 | 429 | 500..=599))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ServerIdentity {
+    server_id: String,
+    server_ingest: String,
+}
+
+struct ServerSession {
+    identity: ServerIdentity,
+    token: String,
+}
+
+fn resolve_server_ingest(
     root: &Path,
-    data: &Path,
-    request: impl FnOnce(&str) -> Result<String, String>,
-) -> std::io::Result<String> {
-    let path = data.join("publication-identity.json");
-    let mut identity = match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let identity = json!({"requestKey":new_request_key()?});
-            logging::gravar_atomico(&path, &serde_json::to_vec_pretty(&identity)?)?;
-            identity
+    mut request: impl FnMut(&str, Option<&str>) -> Result<ServerSession, String>,
+    retry_delays: &[Duration],
+) -> std::io::Result<ServerSession> {
+    let path = root.join("guardian.json");
+    let original_config = read_guardian_config(&path)?;
+    let saved_ingest = configured_server_ingest(&original_config)?;
+
+    // Share the key across retries of this request only.
+    let key = new_request_key()?;
+    let mut delays = retry_delays.iter();
+    let session = loop {
+        match request(&key, saved_ingest) {
+            Ok(session) => break session,
+            Err(error) => {
+                let Some(delay) = delays.next().filter(|_| retryable_issuance_error(&error)) else {
+                    return Err(std::io::Error::other(error));
+                };
+                logging::log_arquivo(&format!(
+                    "Cluster server identity request failed ({error}); retrying."
+                ));
+                std::thread::sleep(*delay);
+            }
         }
-        Err(error) => return Err(error),
     };
-    let key = identity["requestKey"]
-        .as_str()
-        .filter(|key| uuid_v4(key))
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "invalid cluster request key",
-            )
-        })?;
-    let id = request(key).map_err(std::io::Error::other)?;
-    if !uuid_v4(&id) {
+    let identity = &session.identity;
+    if !uuid_v4(&identity.server_id) || !uuid_v4(&identity.server_ingest)
+        || identity.server_id.eq_ignore_ascii_case(&identity.server_ingest)
+    {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "cluster returned an invalid server ID",
+            "cluster returned an invalid server identity pair",
         ));
     }
-    identity["serverId"] = json!(id);
-    logging::gravar_atomico(&path, &serde_json::to_vec_pretty(&identity)?)?;
-    save_server_id(root, &id)?;
-    logging::log_arquivo("Cluster server ID issued and saved in guardian.json.");
-    Ok(id)
+    let mut config = read_guardian_config(&path)?;
+    let current_ingest = configured_server_ingest(&config)?;
+    let current_public = config.get("serverId").and_then(Value::as_str);
+    if current_ingest == Some(identity.server_ingest.as_str())
+        && current_public == Some(identity.server_id.as_str())
+    {
+        return Ok(session);
+    }
+    if current_ingest != saved_ingest || config.get("serverId") != original_config.get("serverId") {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "guardian.json server identity changed during confirmation; restart to confirm the new value",
+        ));
+    }
+    config.insert("serverId".into(), json!(identity.server_id));
+    config.insert("serverIngest".into(), json!(identity.server_ingest));
+    write_json_atomically(&path, &Value::Object(config))?;
+    logging::log_arquivo("Cluster server identity saved in guardian.json.");
+    Ok(session)
+}
+
+fn parse_server_ingest_response(response: &[u8], requested_ingest: Option<&str>) -> Result<ServerSession, String> {
+    let response: Value = serde_json::from_slice(response).map_err(|error| {
+        if error.is_eof() {
+            "incomplete server ID response"
+        } else {
+            "invalid server ID response"
+        }
+    })?;
+    if response.get("requestedServerIngest") != Some(&json!(requested_ingest)) {
+        return Err("Cluster response did not confirm the requested identity protocol".into());
+    }
+    let server_id = response["serverId"].as_str().ok_or("missing serverId in the response")?;
+    let server_ingest = response["serverIngest"].as_str().ok_or("missing serverIngest in the response")?;
+    let token = response["sessionToken"].as_str().filter(|token| {
+        token.strip_prefix("gs1_").is_some_and(|secret| {
+            secret.len() == 64 && secret.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+    }).ok_or("Cluster response did not contain a valid publication session")?;
+    Ok(ServerSession {
+        identity: ServerIdentity { server_id: server_id.into(), server_ingest: server_ingest.into() },
+        token: token.into(),
+    })
 }
 
 fn publish(root: &Path, build: &str, started: &str, config: Config) -> std::io::Result<()> {
@@ -966,77 +1089,102 @@ fn publish(root: &Path, build: &str, started: &str, config: Config) -> std::io::
         .join(game["logDirectory"].as_str().unwrap_or("./logs"))
         .join("enshrouded_server.log");
     wait_for_startup(&native_log);
-    let server_id = resolve_server_id(root, &data, |key| {
-        let response = post("/api/ingest/server-id", &[], Some(key), 200)?;
-        let response: Value =
-            serde_json::from_slice(&response).map_err(|_| "invalid server ID response")?;
-        response["serverId"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "missing server ID in the response".into())
-    })
+    let session = resolve_server_ingest(
+        root,
+        |key, saved_ingest| {
+            let body = serde_json::to_vec(&json!({ "serverIngest": saved_ingest, "session": true }))
+                .map_err(|_| "could not serialize the server identity request")?;
+            let response = post(SERVER_INGEST_PATH, &body, INGEST, Some(key), 200)?;
+            parse_server_ingest_response(&response, saved_ingest)
+        },
+        &[Duration::from_secs(1), Duration::from_secs(2)],
+    )
     .map_err(|error| {
-        let approval = if error.to_string() == "HTTP 403" {
+        let approval = if error.to_string() == FORBIDDEN {
             " Approve the ingest in the Cluster panel and restart the server."
         } else {
-            " The ID will be requested again on the next server startup."
+            ""
         };
         std::io::Error::other(format!(
-            "server ID could not be confirmed ({error}).{approval}"
+            "server identity is unavailable ({error}).{approval}"
         ))
     })?;
     if Config::load(root).map_err(std::io::Error::other)?.is_none() {
+        ENABLED.store(false, Release);
         QUEUE_CHARACTERS.store(false, Relaxed);
         return Ok(());
     }
     let server = metadata(
         root,
         &config,
-        &server_id,
         build,
         started,
         &game,
         &native_log,
     );
-    retry("startup metadata", || send(&server));
+    if !send_startup_metadata(&server, &session.token) {
+        return Ok(());
+    }
     logging::log_arquivo("Cluster startup metadata accepted.");
     let presence_data = data.clone();
-    let presence_id = server_id.clone();
+    let presence_token = session.token.clone();
     std::thread::Builder::new()
         .name("guardian-cluster-presence".into())
-        .spawn(move || publish_presence(&presence_data, &presence_id, &native_log))?;
+        .spawn(move || publish_presence(&presence_data, &presence_token, &native_log))?;
     std::thread::Builder::new()
         .name("guardian-cluster-characters".into())
-        .spawn(move || publish_characters(&data, &server_id))?;
+        .spawn(move || publish_characters(&data, &session.identity.server_ingest, &session.token))?;
     Ok(())
 }
 
-fn send(body: &Value) -> Result<(), String> {
-    let bytes = serde_json::to_vec(body).map_err(|_| "could not serialize publication")?;
-    if bytes.len() > BODY_LIMIT {
-        return Err("publication exceeds request size".into());
-    }
-    post("/api/ingest", &bytes, None, 204).map(|_| ())
+fn send(body: &Value, token: &str) -> Result<(), String> {
+    transfer(
+        &ENABLED,
+        || {
+            let bytes = serde_json::to_vec(body).map_err(|_| "could not serialize publication")?;
+            if bytes.len() > BODY_LIMIT {
+                return Err("publication exceeds request size".into());
+            }
+            post(INGEST_PATH, &bytes, token, None, 204).map(|_| ())
+        },
+        || {
+            let kind = body["kind"].as_str().unwrap_or("unknown");
+            wake_publication_workers();
+            logging::log_servidor(&format!(
+                "Cluster publication stopped: {kind} transfer returned {FORBIDDEN}. All transfers are disabled until the server restarts."
+            ));
+        },
+    )
 }
 
-fn publish_presence(data: &Path, server_id: &str, native_log: &Path) {
-    loop {
+fn publish_presence(data: &Path, token: &str, native_log: &Path) {
+    let _ = PRESENCE_WORKER.set(std::thread::current());
+    while sampling_enabled() {
         let tick = Instant::now();
-        let count = online().unwrap_or(0);
+        let (count, online_ids) = online();
         let total = accounts(data)
             .ok()
             .map(|entries| entries.len().min(i32::MAX as usize));
         let body = json!({
-            "kind":"presence", "serverId":server_id, "observedAt":logging::agora_millis(),
-            "onlinePlayers":count, "totalPlayers":total,
+            "kind":"presence", "observedAt":logging::agora_millis(),
+            "onlinePlayers":count, "onlinePlayerIds":online_ids, "totalPlayers":total,
             "pingMs": if count == 0 { None } else { ping_average(native_log) }
         });
-        if let Err(error) = send(&body) {
+        if let Err(error) = send(&body, token) {
+            if !sampling_enabled() {
+                break;
+            }
             logging::log_arquivo(&format!(
                 "Cluster presence failed ({error}); retry on next sample."
             ));
         }
-        std::thread::sleep(SNAPSHOT_INTERVAL.saturating_sub(tick.elapsed()));
+        while sampling_enabled() {
+            let remaining = SNAPSHOT_INTERVAL.saturating_sub(tick.elapsed());
+            if remaining.is_zero() {
+                break;
+            }
+            std::thread::park_timeout(remaining);
+        }
     }
 }
 
@@ -1055,7 +1203,7 @@ pub fn queue_character(data: &Path, sid: u64, report: &Value) {
             ));
         }
         fs::create_dir_all(&directory)?;
-        let file = directory.join(format!("{}.json", crate::updater_common::nonce()));
+        let file = directory.join(format!("{}.json", nonce()));
         logging::gravar_atomico(&file, &bytes)
     })();
     if let Err(error) = result {
@@ -1068,25 +1216,25 @@ pub fn queue_character(data: &Path, sid: u64, report: &Value) {
     }
 }
 
-fn deliver_character(server_id: &str, report: Value) -> Result<(), String> {
+fn deliver_character(token: &str, report: Value) -> Result<(), String> {
     send(&json!({
-        "kind":"characters", "serverId":server_id, "observedAt":logging::agora_millis(), "characters":[report]
-    }))
+        "kind":"characters", "observedAt":logging::agora_millis(), "characters":[report]
+    }), token)
 }
 
-fn publish_characters(data: &Path, server_id: &str) {
+fn publish_characters(data: &Path, server_ingest: &str, token: &str) {
     let _ = CHARACTER_WORKER.set(std::thread::current());
     let cursor = data.join("publication-state.json");
     let state = read_json(&cursor).unwrap_or_default();
     let mut acknowledged: BTreeMap<String, String> =
-        if state["serverId"] == server_id && state["format"] == "json" {
+        if state["serverIngest"] == server_ingest && state["format"] == "json" {
             serde_json::from_value(state["acknowledged"].clone()).unwrap_or_default()
         } else {
             BTreeMap::new()
         };
     let outbox = data.join("publication-outbox");
     let mut backfill = true;
-    loop {
+    while sampling_enabled() {
         let result = (|| -> Result<(), String> {
             let mut queued: Vec<_> = match fs::read_dir(&outbox) {
                 Ok(entries) => entries
@@ -1110,12 +1258,12 @@ fn publish_characters(data: &Path, server_id: &str) {
                     .as_str()
                     .ok_or("missing queued report date")?
                     .to_owned();
-                deliver_character(server_id, report)?;
+                deliver_character(token, report)?;
                 let previous = acknowledged.entry(id).or_default();
                 if *previous < stamp {
                     *previous = stamp;
                 }
-                save_cursor(&cursor, server_id, &acknowledged)?;
+                save_cursor(&cursor, server_ingest, &acknowledged)?;
                 fs::remove_file(path).map_err(|error| error.to_string())?;
             }
             if backfill {
@@ -1126,14 +1274,17 @@ fn publish_characters(data: &Path, server_id: &str) {
                     };
                     let report =
                         serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-                    deliver_character(server_id, report)?;
+                    deliver_character(token, report)?;
                     acknowledged.insert(id, stamp);
-                    save_cursor(&cursor, server_id, &acknowledged)?;
+                    save_cursor(&cursor, server_ingest, &acknowledged)?;
                 }
                 backfill = false;
             }
             Ok(())
         })();
+        if !sampling_enabled() {
+            break;
+        }
         if let Err(error) = result {
             logging::log_arquivo(&format!(
                 "Cluster character delivery failed ({error}); reports retained."
@@ -1147,15 +1298,15 @@ fn publish_characters(data: &Path, server_id: &str) {
 
 fn save_cursor(
     path: &Path,
-    server_id: &str,
+    server_ingest: &str,
     acknowledged: &BTreeMap<String, String>,
 ) -> Result<(), String> {
-    crate::updater_common::atomic_json(
+    write_json_atomically(
         path,
         &json!({
-            "serverId":server_id, "format":"json", "acknowledged":acknowledged
+            "serverIngest":server_ingest, "format":"json", "acknowledged":acknowledged
         }),
-    )
+    ).map_err(|error| error.to_string())
 }
 
 pub fn start(build: String, native_presence: bool) {
@@ -1166,11 +1317,12 @@ pub fn start(build: String, native_presence: bool) {
     std::thread::spawn(move || match Config::load(&root) {
         Ok(Some(config)) => {
             NATIVE_PRESENCE.store(native_presence, Relaxed);
-            ENABLED.store(true, Relaxed);
+            ENABLED.store(true, Release);
             QUEUE_CHARACTERS.store(true, Relaxed);
             logging::log("Cluster publication: ENABLED.");
             if let Err(error) = publish(&root, &build, &started, config) {
-                ENABLED.store(false, Relaxed);
+                ENABLED.store(false, Release);
+                wake_publication_workers();
                 logging::log_servidor(&format!("Cluster publication stopped: {error}"));
             }
         }
@@ -1182,6 +1334,66 @@ pub fn start(build: String, native_presence: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracked_sessions_publish_player_ids_without_the_native_presence_hook() {
+        let sessions = Mutex::new(HashSet::from([42]));
+        let id = "76561199244298543";
+        assert_eq!(tracked_presence(&sessions, |handles| {
+            assert_eq!(handles, [42]);
+            Some(vec![id.into()])
+        }), (1, Some(vec![id.into()])));
+        assert_eq!(tracked_presence(&sessions, |_| None), (1, None));
+        sessions.lock().unwrap().clear();
+        assert_eq!(tracked_presence(&sessions, crate::state::steam_ids_for_connections),
+            (0, Some(Vec::new())));
+    }
+
+    #[test]
+    fn simultaneous_forbidden_transfers_stop_all_workers_and_log_once() {
+        use std::sync::{atomic::AtomicUsize, Barrier};
+
+        let enabled = AtomicBool::new(true);
+        let ready = Barrier::new(2);
+        let stops_logged = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    let result = transfer(
+                        &enabled,
+                        || {
+                            ready.wait();
+                            Err(FORBIDDEN.into())
+                        },
+                        || {
+                            stops_logged.fetch_add(1, Relaxed);
+                        },
+                    );
+                    assert_eq!(result.unwrap_err(), FORBIDDEN);
+                });
+            }
+        });
+        assert_eq!(stops_logged.load(Relaxed), 1);
+        let result = transfer(
+            &enabled,
+            || panic!("no worker can start a new request after HTTP 403"),
+            || panic!("the shutdown was already logged"),
+        );
+        assert_eq!(result.unwrap_err(), TRANSFERS_STOPPED);
+    }
+
+    #[test]
+    fn transient_publication_error_keeps_transfers_enabled() {
+        let enabled = AtomicBool::new(true);
+        let result = transfer(
+            &enabled,
+            || Err("HTTP 503".into()),
+            || panic!("transient errors must not stop publication"),
+        );
+        assert_eq!(result.unwrap_err(), "HTTP 503");
+        transfer(&enabled, || Ok(()), || panic!("request succeeded")).unwrap();
+    }
+
     #[test]
     fn live_map_uses_runtime_link_or_configuration_without_publishing_credentials() {
         let old_and_current = concat!(
@@ -1200,7 +1412,7 @@ mod tests {
         );
         assert!(public_map_url("https://username:secret@maps.example/").is_none());
 
-        let root = std::env::temp_dir().join(crate::updater_common::nonce());
+        let root = std::env::temp_dir().join(nonce());
         fs::create_dir_all(&root).unwrap();
         let ini = root.join("livemap.ini");
         let mods = [json!({"name":"Livemap"})];
@@ -1252,7 +1464,7 @@ mod tests {
 
     #[test]
     fn publication_is_enabled_by_default_and_sends_json_with_string_identity() {
-        let root = std::env::temp_dir().join(crate::updater_common::nonce());
+        let root = std::env::temp_dir().join(nonce());
         fs::create_dir_all(&root).unwrap();
         assert!(Config::load(&root).unwrap().is_some());
         fs::write(
@@ -1272,7 +1484,6 @@ mod tests {
         let body = metadata(
             &root,
             &config,
-            "test-server",
             "6b0e847b",
             "2026-12-01",
             &game,
@@ -1280,6 +1491,8 @@ mod tests {
         );
         assert_eq!(body["capacity"], 16);
         assert!(body.get("onlinePlayers").is_none());
+        assert!(body.get("serverIngest").is_none());
+        assert!(body.get("serverId").is_none());
         assert_eq!(
             body["configuration"],
             json!({"name":"Test server","slotCount":16})
@@ -1299,40 +1512,122 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    fn fresh_identity() -> ServerIdentity {
+        ServerIdentity {
+            server_id: new_request_key().unwrap(),
+            server_ingest: new_request_key().unwrap(),
+        }
+    }
+
+    fn test_session(identity: ServerIdentity) -> ServerSession {
+        ServerSession { identity, token: format!("gs1_{}", "a".repeat(64)) }
+    }
+
     #[test]
-    fn issued_identity_is_reused_and_keys_match_cluster_uuid_contract() {
-        let root = std::env::temp_dir().join(crate::updater_common::nonce());
+    fn a_legacy_public_id_is_not_sent_as_private_identity() {
+        let root = std::env::temp_dir().join(nonce());
         fs::create_dir_all(&root).unwrap();
-        let request_key = new_request_key().unwrap();
-        let server_id = new_request_key().unwrap();
-        assert!(uuid_v4(&request_key));
-        assert!(uuid_v4(&server_id));
-        assert!(!uuid_v4("manual-server-id"));
-        let identity = json!({"requestKey":request_key,"serverId":server_id});
-        fs::write(root.join("publication-identity.json"), identity.to_string()).unwrap();
-        let config_path = root.join("guardian.json");
-        let existing =
-            json!({"mode":"observe","publication":{"enabled":true,"intervalSeconds":45}});
-        fs::write(&config_path, existing.to_string()).unwrap();
-        assert_eq!(
-            resolve_server_id(&root, &root, |key| {
-                assert_eq!(key, request_key);
-                Ok(server_id.clone())
-            })
-            .unwrap(),
-            server_id
-        );
-        let saved = read_json(&config_path).unwrap();
-        assert_eq!(saved["serverId"], server_id);
-        assert_eq!(saved["mode"], existing["mode"]);
-        assert_eq!(saved["publication"], existing["publication"]);
-        assert!(resolve_server_id(&root, &root, |key| {
-            assert_eq!(key, request_key);
-            Err("HTTP 403".into())
-        })
-        .is_err());
-        assert!(resolve_server_id(&root, &root, |_| Ok("invalid-id".into())).is_err());
-        assert_eq!(read_json(&config_path).unwrap(), saved);
+        let path = root.join("guardian.json");
+        let old_public = new_request_key().unwrap();
+        fs::write(&path, json!({"serverId":old_public,"mode":"observe"}).to_string()).unwrap();
+        let data = root.join("guardian");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("publication-identity.json"), br#"{"requestKey":"legacy"}"#).unwrap();
+
+        let pair = resolve_server_ingest(&root, |key, saved| {
+            assert!(uuid_v4(key));
+            assert_eq!(saved, None);
+            Ok(test_session(fresh_identity()))
+        }, &[]).unwrap().identity;
+        assert_ne!(pair.server_ingest, pair.server_id);
+        assert_ne!(pair.server_id, old_public);
+        assert_eq!(read_json(&path).unwrap(),
+            json!({"serverId":pair.server_id,"serverIngest":pair.server_ingest,"mode":"observe"}));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recognized_private_identity_keeps_both_configured_ids() {
+        let root = std::env::temp_dir().join(nonce());
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("guardian.json");
+        let pair = fresh_identity();
+        let config = format!("\u{feff}{}\r\n",
+            json!({"serverId":pair.server_id,"serverIngest":pair.server_ingest,"mode":"observe"}));
+        fs::write(&path, &config).unwrap();
+        let result = resolve_server_ingest(&root, |_, saved| {
+            assert_eq!(saved, Some(pair.server_ingest.as_str()));
+            Ok(test_session(ServerIdentity { server_id: pair.server_id.clone(), server_ingest: pair.server_ingest.clone() }))
+        }, &[]).unwrap().identity;
+        assert_eq!(result, pair);
+        assert_eq!(fs::read_to_string(path).unwrap(), config);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn replacement_uses_the_same_key_on_retry_and_updates_both_fields() {
+        let root = std::env::temp_dir().join(nonce());
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("guardian.json");
+        let old = fresh_identity();
+        fs::write(&path, json!({"serverId":old.server_id,"serverIngest":old.server_ingest}).to_string()).unwrap();
+        let mut attempt = None;
+        let replacement = resolve_server_ingest(&root, |key, saved| {
+            assert_eq!(saved, Some(old.server_ingest.as_str()));
+            assert_eq!(read_json(&path).unwrap()["serverIngest"], old.server_ingest);
+            if let Some(first_key) = &attempt {
+                assert_eq!(key, first_key);
+                let updated = json!({"serverId":old.server_id,"serverIngest":old.server_ingest,"custom":42});
+                fs::write(&path, updated.to_string()).unwrap();
+                return Ok(test_session(fresh_identity()));
+            }
+            attempt = Some(key.to_owned());
+            Err("HTTPS request failed (12002)".into())
+        }, &[Duration::ZERO]).unwrap().identity;
+        assert_ne!(replacement, old);
+        assert_eq!(read_json(&path).unwrap(),
+            json!({"serverId":replacement.server_id,"serverIngest":replacement.server_ingest,"custom":42}));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bad_responses_and_duplicate_ids_do_not_replace_the_configuration() {
+        let root = std::env::temp_dir().join(nonce());
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("guardian.json");
+        let pair = fresh_identity();
+        let config = json!({"serverId":pair.server_id,"serverIngest":pair.server_ingest}).to_string();
+        fs::write(&path, &config).unwrap();
+        let response = json!({"serverId":pair.server_id,"requestedServerId":pair.server_ingest}).to_string();
+        assert!(resolve_server_ingest(&root,
+            |_, saved| parse_server_ingest_response(response.as_bytes(), saved), &[]).is_err());
+        assert!(resolve_server_ingest(&root, |_, _| {
+            Ok(test_session(ServerIdentity { server_id: pair.server_id.clone(), server_ingest: pair.server_id.clone() }))
+        }, &[]).is_err());
+        let mut calls = 0;
+        assert!(resolve_server_ingest(&root, |_, _| {
+            calls += 1;
+            Err(FORBIDDEN.into())
+        }, &[Duration::ZERO]).is_err());
+        assert_eq!(calls, 1);
+        assert_eq!(fs::read_to_string(path).unwrap(), config);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn startup_requires_a_valid_session_credential() {
+        let session = test_session(fresh_identity());
+        let mut response = json!({
+            "serverId": session.identity.server_id,
+            "serverIngest": session.identity.server_ingest,
+            "requestedServerIngest": null
+        });
+        assert!(parse_server_ingest_response(response.to_string().as_bytes(), None).is_err());
+        response["sessionToken"] = json!("gs1_bad\r\nInjected");
+        assert!(parse_server_ingest_response(response.to_string().as_bytes(), None).is_err());
+        response["sessionToken"] = json!(session.token);
+        let parsed = parse_server_ingest_response(response.to_string().as_bytes(), None).unwrap();
+        assert_eq!(parsed.identity, session.identity);
+        assert_eq!(parsed.token, session.token);
     }
 }

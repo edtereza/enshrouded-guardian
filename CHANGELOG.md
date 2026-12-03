@@ -2,6 +2,37 @@
 
 *Leia em [português](CHANGELOG.pt-BR.md).*
 
+## 6.2.0 — 2026-12-02
+
+- Remove the automatic updater, its default settings and its release assets. Keep informational release checks and manual updates.
+
+## 6.1.0 — 2026-12-02
+
+- Confirm the private server identity at startup and use the resulting session credential for metadata, presence and character reports. HTTP 403 on any upload stops all publication until the server restarts.
+
+## 6.0.0 — 2026-12-02
+
+- Separate the private `serverIngest` used for publication from the public `serverId` used by GUARDIAN SERVERLIST. Confirm or issue both IDs at startup and save them atomically in `guardian.json`.
+- Require a receiver that supports the new identity protocol. When upgrading a server that only has a legacy public ID, register a new identity pair and leave its old listing in place.
+- Publish individual Steam IDs from tracked sessions when the native presence hook is unavailable.
+
+## 5.2.3 — 2026-12-02
+
+- Validate the ingest during startup. A later HTTP 403 stops every publication worker until restart, logs the rejected transfer in the server log and retains pending reports locally.
+
+## 5.2.2 — 2026-12-02
+
+- Confirm the saved server ID with GUARDIAN SERVERLIST at startup. Keep a recognized ID and atomically persist a replacement for an unknown ID before sending server data.
+
+## 5.2.1 — 2026-12-02
+
+- Reuse the server UUID in `guardian.json`. Request a new UUID only when the field is unset, with a fresh idempotency key shared by retries of that request.
+- Validate and atomically save newly issued IDs before publishing server data.
+
+## 5.2.0 — 2026-12-02
+
+- Send the Steam IDs of active native connections in the Guardian Server List presence sample when the complete roster is available.
+
 ## 5.1.1 — 2026-12-02
 
 - Publish XP, level and skills when the character's progress is readable and inventory decoding fails.

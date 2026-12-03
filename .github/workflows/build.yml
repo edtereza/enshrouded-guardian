@@ -25,13 +25,16 @@ jobs:
         run: node --test tests/config-migration.cjs tests/viewer-assets.cjs
       - name: Build Shroudtopia adapter only
         run: cargo build --locked --release --target x86_64-pc-windows-msvc
-      - name: Package Guardian DLL, updater and both server ZIPs
+      - name: Package Guardian DLL and both server ZIPs
         shell: pwsh
         run: ./scripts/package-shroudtopia.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: guardian
-          path: target/distribution/*
+          path: |
+            target/distribution/guardian.dll
+            target/distribution/guardian-*.zip
+            target/distribution/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 90
   release:
@@ -53,8 +56,6 @@ jobs:
           $version = $env:GITHUB_REF_NAME.Substring(1)
           $names = @(
             'guardian.dll',
-            'enshrouded_updater-guardian.exe',
-            'guardian-update.json',
             "guardian-$version.zip",
             "guardian-$version-full.zip",
             'SHA256SUMS.txt'

@@ -412,6 +412,25 @@ pub unsafe fn sessao(registro_sessao: *const u8) {
     logging::log(&format!("{} {sid} {}", "Player", "is connecting"));
 }
 
+pub(crate) fn steam_ids_for_connections(handles: &[u32]) -> Option<Vec<String>> {
+    if handles.is_empty() {
+        return Some(Vec::new());
+    }
+    let ids = com_estado(|e| {
+        handles.iter().map(|handle| {
+            if e.rejected.contains(handle) {
+                return None;
+            }
+            e.steam_do_handle.get(handle).copied()
+                .filter(|sid| (10_000_000_000_000_000..100_000_000_000_000_000).contains(sid))
+        }).collect::<Option<Vec<_>>>()
+    }).flatten()?;
+    let mut ids = ids;
+    ids.sort_unstable();
+    ids.dedup();
+    Some(ids.into_iter().map(|sid| sid.to_string()).collect())
+}
+
 /// Before the send task. Returns the handle if the send was forced to be complete.
 pub unsafe fn saida_antes(st: *mut u8) -> Option<u32> {
     if !crate::compatibility::patterns_ready() { return None; }

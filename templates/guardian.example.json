@@ -9,16 +9,5 @@
     "enabled": true,
     "publicIps": [],
     "steamConnection": null
-  },
-  "updates": {
-    "enabled": true,
-    "downloadAutomatically": false,
-    "restartAutomatically": false,
-    "checkIntervalMinutes": 60,
-    "countdownSeconds": 30,
-    "shutdownTimeoutSeconds": 120,
-    "startupTimeoutSeconds": 180,
-    "minimumUptimeSeconds": 300,
-    "requireAnnouncement": true
   }
 }

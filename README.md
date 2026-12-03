@@ -45,7 +45,7 @@ This version retains that foundation while adding the features below.
 - **JSON character reports:** save equipment, inventory, skills, knowledge, validation results, SteamID64 and the Steam display name when available. The GUARDIAN SERVERLIST receives the current server report as structured JSON.
 - **English storage:** configuration, technical logs, report fields, and generated filenames use English. The configured in-game announcements remain in Portuguese.
 - **GUARDIAN SERVERLIST:** publish server details, player counts, average ping and JSON character reports to the [public server list](https://guardian.coddafy.com/).
-- **Automatic updates:** the companion can stage compatible updates and restart the server. Both automatic actions default to off.
+- **Release notices:** Guardian checks for stable releases on GitHub. Apply updates manually while the server is stopped.
 - **Preserved history:** keep previous reference copies, rejected saves, original first-join characters, and administrator replacement backups.
 
 ## Dependencies
@@ -123,7 +123,7 @@ Legacy deployment-specific installers have been removed. Use the GitHub Actions 
 
 ## Configuration
 
-Guardian creates `guardian.json` beside `enshrouded_server.exe` when missing. At startup and during offline migration, it fills missing settings from the defaults below. Existing settings are preserved. GUARDIAN SERVERLIST assigns `serverId` separately.
+Guardian creates `guardian.json` beside `enshrouded_server.exe` when missing. At startup and during offline migration, it fills missing settings from the defaults below. Existing settings are preserved. GUARDIAN SERVERLIST assigns the private `serverIngest` and the public `serverId` at registration.
 
 ```json
 {
@@ -137,17 +137,6 @@ Guardian creates `guardian.json` beside `enshrouded_server.exe` when missing. At
     "enabled": true,
     "publicIps": [],
     "steamConnection": null
-  },
-  "updates": {
-    "enabled": true,
-    "downloadAutomatically": false,
-    "restartAutomatically": false,
-    "checkIntervalMinutes": 60,
-    "countdownSeconds": 30,
-    "shutdownTimeoutSeconds": 120,
-    "startupTimeoutSeconds": 180,
-    "minimumUptimeSeconds": 300,
-    "requireAnnouncement": true
   }
 }
 ```
@@ -158,7 +147,6 @@ Use complete SteamID64 values **as strings**, for example `"76561199244298543"`.
 | --- | --- |
 | `mode: "enforce"` | Applies character reference and first-join reset rules. |
 | `mode: "observe"` | Logs regular character differences without replacing or resetting them. |
-| `updates` | Hidden companion updater settings; automatic download and restart default to false. See [Updater](docs/UPDATER.md). |
 | `whitelist.enabled` | When true, only accounts in `whitelist.players` may join, including administrators. Applies in observe mode too. |
 | `whitelist.players` | Allowed SteamID64 strings. With the whitelist disabled, connections are recorded without automatically changing this list. |
 | `publication` | Controls publication to GUARDIAN SERVERLIST. Enabled by default. See [GUARDIAN SERVERLIST publication](docs/CLUSTER.md). |
@@ -166,14 +154,14 @@ Use complete SteamID64 values **as strings**, for example `"76561199244298543"`.
 
 Whitelist and admin lists are reloaded on each join. Changing the operating mode requires a restart. Invalid access configuration refuses new joins and records the reason.
 
-The updater checks the latest published public release of
+The release checker queries the latest published public release of
 [edtereza/enshrouded-guardian](https://github.com/edtereza/enshrouded-guardian/releases/latest)
 at startup and every 24 hours. Stable version tags publish GitHub-built assets
 to Releases, making newer versions discoverable by this checker.
 Once a newer release is found, Guardian repeats the console notice
 every hour. This informational check does not install updates and logs unavailable checks.
 
-The Shroudtopia/Kiln build also starts `enshrouded_updater-guardian.exe` beside the server without a window. It exits when the server exits normally. Optional download, graceful restart, health checks and rollback are controlled by `updates`. See [Updater configuration and operation](docs/UPDATER.md).
+When upgrading from a build that shipped the companion, remove `enshrouded_updater-guardian.exe` from the server root while the server is stopped. The legacy `updates` settings are ignored.
 
 For an established server, start with `mode: "observe"` and review the recorded
 differences before enabling enforcement. Observe mode still writes server
@@ -182,7 +170,9 @@ override remain independent of regular character enforcement.
 
 ## Public server list
 
-Browse dedicated servers at [guardian.coddafy.com](https://guardian.coddafy.com/). On startup, Guardian waits for the game to be ready, requests confirmation of the server ID and stores it as the top-level `serverId` in `guardian.json`. The GUARDIAN SERVERLIST administrator must approve a new build's ingest token. If ID confirmation fails, Guardian stops publication for that run and logs the reason in the server console and logs. Pending character reports stay on disk for the next startup.
+On startup, Guardian confirms the private `serverIngest` from `guardian.json` with GUARDIAN SERVERLIST. The API returns it with the corresponding public `serverId` or issues a new pair if the private ID is unknown or missing. Guardian saves both IDs before publishing. The site uses only the public `serverId`. The GUARDIAN SERVERLIST administrator must approve each new build's ingest token. If identity confirmation or persistence fails, publication stops for that run and pending reports stay on disk. [GUARDIAN SERVERLIST](https://guardian.coddafy.com/)
+
+Guardian verifies the server identity and ingest approval during startup, then authenticates uploads with the resulting session credential. Any later HTTP 403 is recorded in the server log and stops all new publication transfers until restart.
 
 | Background upload | When | Data |
 | --- | --- | --- |
@@ -357,7 +347,7 @@ directory when upgrading so this continuity information is preserved.
 - **Character data, not world rollback:** Guardian's reference files cover the
   character and knowledge blocks. They do not restore terrain, buildings or
   chest contents from a previous world state.
-- **Network features:** the release check contacts GitHub. The companion can download compatible releases and apply them when configured. When publication to GUARDIAN SERVERLIST is enabled, Guardian sends server details and JSON character reports as described above.
+- **Network features:** the release check contacts GitHub. When publication to GUARDIAN SERVERLIST is enabled, Guardian sends server details and JSON character reports as described above.
 - **Engine-dependent:** byte-pattern discovery and compatibility guards reduce
   unsupported access; they do not establish that every future game build will
   behave identically.
@@ -384,8 +374,7 @@ See the [changelog](CHANGELOG.md) for version history.
 ## GitHub builds and complete server package
 
 GitHub Actions builds **only the Shroudtopia adapter** on pushes to main, pull
-requests and manual dispatch. The guardian artifact contains `guardian.dll`,
-`enshrouded_updater-guardian.exe`, `guardian-update.json`, `guardian-{version}.zip`,
+requests and manual dispatch. The guardian artifact contains `guardian.dll`, `guardian-{version}.zip`,
 `guardian-{version}-full.zip` and `SHA256SUMS.txt` and is retained for 90 days.
 Tags v<version> must match Cargo.toml and automatically publish those same
 GitHub-built files to Releases after the build succeeds. Packages are never

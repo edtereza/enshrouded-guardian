@@ -68,7 +68,9 @@ mantém a própria cópia do que gravou por último de cada jogador — e essa c
 
 A GUARDIAN SERVERLIST está em [guardian.coddafy.com](https://guardian.coddafy.com/). A publicação vem habilitada por padrão. Para desativar, defina `publication.enabled` como `false` no `guardian.json` e reinicie o servidor.
 
-Depois que o jogo inicia, o Guardian confirma o ID com a GUARDIAN SERVERLIST e grava `serverId` na raiz do `guardian.json`. O administrador da GUARDIAN SERVERLIST precisa aprovar o token de ingest de cada nova build. Se a confirmação falhar, o Guardian suspende a publicação naquela execução e registra o motivo no console e nos logs do servidor. As fichas ficam na fila local para o próximo startup.
+Depois que o jogo inicia, o Guardian confirma com a GUARDIAN SERVERLIST o `serverIngest` privado de `guardian.json`. A API devolve esse ID e o `serverId` público associado ou emite um novo par se o identificador privado for desconhecido ou estiver ausente. O Guardian grava ambos antes de publicar. O site usa apenas o `serverId` público. O administrador da GUARDIAN SERVERLIST precisa aprovar o token de ingest de cada nova build. Se a confirmação ou gravação falhar, a publicação é suspensa naquela execução e as fichas ficam na fila local.
+
+O Guardian verifica a identidade do servidor e a aprovação do ingest na inicialização. Os envios seguintes usam a credencial de sessão. Qualquer HTTP 403 posterior é registrado no log do servidor e interrompe todos os novos envios até o reinício.
 
 | Envio em segundo plano | Frequência | Dados |
 | --- | --- | --- |
@@ -265,7 +267,7 @@ de agora mistura "o que o jogador trouxe" com "o que ele jogou depois".
 - **Não é anti-cheat geral.** O que o jogador fizer na sessão é mantido — inclusive o que um trainer fizer enquanto
   ele está conectado.
 - **Não toca no mundo:** construções, baús e tudo fora dos blocos de personagem e de conhecimento ficam como estão.
-- **Acesso à rede:** a consulta de versões usa o GitHub. O atualizador pode baixar versões compatíveis e reiniciar o servidor conforme a configuração. Por padrão, download e reinício automáticos ficam desativados. A publicação na GUARDIAN SERVERLIST segue as regras da seção da lista pública.
+- **Acesso à rede:** a consulta de versões usa o GitHub e exibe avisos. As atualizações são instaladas manualmente com o servidor parado. A publicação na GUARDIAN SERVERLIST segue as regras da seção da lista pública.
 - **Depende das entranhas do servidor.** Se uma atualização mover os padrões, os ganchos não se instalam e a DLL
   sai do caminho.
 
@@ -307,8 +309,7 @@ cargo build --locked --release --target x86_64-pc-windows-msvc
 ## Builds pelo GitHub e pacote completo
 
 O GitHub Actions compila somente a versão Shroudtopia, executa os testes
-automatizados e gera `guardian.dll`, `enshrouded_updater-guardian.exe`,
-`guardian-update.json`, `guardian-{versão}.zip`, `guardian-{versão}-full.zip`
+automatizados e gera `guardian.dll`, `guardian-{versão}.zip`, `guardian-{versão}-full.zip`
 e `SHA256SUMS.txt`. Executa em
 push para main, pull requests e acionamento manual. Tags v<versão> devem coincidir
 com Cargo.toml e publicam automaticamente em Releases os arquivos gerados pelo
@@ -332,8 +333,9 @@ A mesma build gera dois ZIPs. Escolha um:
 - `guardian-{versão}-full.zip`: os mesmos arquivos mais o runtime Visual C++ x64 local e seu aviso de licença.
 
 Ambos são extraídos diretamente na raiz do servidor e possuem manifesto de
-arquivos/hashes. `SHA256SUMS.txt` cobre os dois ZIPs, a DLL, o atualizador e o manifesto de atualização.
+arquivos/hashes. `SHA256SUMS.txt` cobre os dois ZIPs e a DLL.
 O verificador de atualizações consulta as versões estáveis publicadas em Releases.
+Ao atualizar uma versão que incluía o atualizador, remova `enshrouded_updater-guardian.exe` da raiz com o servidor parado. As configurações antigas em `updates` são ignoradas.
 Os testes automatizados não substituem validação dentro do jogo.
 
 

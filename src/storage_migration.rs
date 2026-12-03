@@ -225,7 +225,7 @@ mod tests {
         assert_eq!(value["admins"], serde_json::json!([]));
         assert_eq!(value["serverId"], "existing");
         assert_eq!(value["custom"], 42);
-        assert_eq!(value["updates"], defaults["updates"]);
+        assert!(value.get("updates").is_none());
         migrar(&root).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), completed);
 

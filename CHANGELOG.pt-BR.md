@@ -2,6 +2,37 @@
 
 *Read this in [English](CHANGELOG.md).*
 
+## 6.2.0 — 2026-12-02
+
+- Remover o atualizador automático, suas configurações padrão e seus arquivos de distribuição. Manter a consulta informativa de versões e a instalação manual.
+
+## 6.1.0 — 2026-12-02
+
+- Confirmar a identidade privada do servidor na inicialização e usar a credencial de sessão resultante para metadados, presença e fichas. Um HTTP 403 em qualquer envio interrompe toda a publicação até reiniciar o servidor.
+
+## 6.0.0 — 2026-12-02
+
+- Separar o `serverIngest` privado, usado na publicação, do `serverId` público, usado pela GUARDIAN SERVERLIST. Confirmar ou emitir os dois IDs na inicialização e gravá-los atomicamente em `guardian.json`.
+- Exigir um receptor compatível com o novo protocolo. Ao atualizar um servidor que tem apenas o ID público legado, cadastrar um novo par e manter a entrada antiga no site.
+- Enviar os SteamIDs das sessões acompanhadas quando o hook nativo de presença estiver indisponível.
+
+## 5.2.3 — 2026-12-02
+
+- Validar o ingest na inicialização. Um HTTP 403 posterior interrompe todos os envios até o reinício, registra o envio recusado no log do servidor e preserva as fichas pendentes localmente.
+
+## 5.2.2 — 2026-12-02
+
+- Confirmar o ID salvo na GUARDIAN SERVERLIST ao iniciar. Manter o ID reconhecido e gravar atomicamente o substituto de um ID desconhecido antes de publicar os dados do servidor.
+
+## 5.2.1 — 2026-12-02
+
+- Reutilizar o UUID do servidor em `guardian.json`. Solicitar um novo UUID apenas quando o campo estiver sem valor, com uma chave de idempotência nova compartilhada pelas retentativas daquele pedido.
+- Validar e gravar atomicamente os IDs emitidos antes de publicar os dados do servidor.
+
+## 5.2.0 — 2026-12-02
+
+- Enviar os SteamIDs das conexões nativas ativas na amostra de presença da Guardian Server List quando a lista estiver completa.
+
 ## 5.1.1 — 2026-12-02
 
 - Publicar XP, nível e habilidades quando o progresso do personagem é legível e a leitura do inventário falha.

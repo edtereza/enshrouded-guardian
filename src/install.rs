@@ -153,7 +153,6 @@ pub fn instalar() -> bool {
     let Some(exe) = std::env::current_exe().ok() else { return false };
     let Some(dir) = exe.parent() else { return false };
     if !logging::definir_raiz(dir) { return false; }
-    crate::updater::start();
     match state::marcar_offline_na_inicializacao(&logging::dados()) {
         Ok(count) => logging::log(&format!("Startup presence reset: {count} saved players marked offline.")),
         Err(e) => logging::log(&format!("Could not reset saved player presence at startup: {e}")),
@@ -266,14 +265,12 @@ pub fn instalar() -> bool {
             "Reset: global notifications and delayed kick unavailable for this build."
         });
         continuity::sinal_de_vida(VERSAO);
-        crate::updater::healthy(reset_instalado);
         logging::log(&format!("{} {n}", "Active (hooks installed). Player copies loaded:"));
         logging::log(if aplicar {
             "Mode: ENFORCE. A player who joins with a character different from the server copy gets the server copy back."
         } else {
             "Mode: OBSERVE. Differences are only logged; nothing is ever replaced."
         });
-        crate::updater::log_startup_settings();
         crate::publication::start(build, reset_instalado);
     }
     true
